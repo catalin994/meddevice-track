@@ -56,9 +56,23 @@ const AppStatusBar: React.FC = () => {
    * La pornire, insa, nu se mai intreaba omul: se ia singura. Banda de
    * "versiune noua" a fost de doua ori pe ecran si tot a ramas aplicatia pe
    * copia veche — fiindca o banda se poate inchide, se poate rata, si apare
-   * tocmai cand omul are altceva de facut. Iar o aplicatie care arata
-   * purtarea de acum o luna e mai rea decat una care se reincarca singura o
-   * data, in prima secunda, inainte sa fi inceput cineva ceva.
+   * tocmai cand omul are altceva de facut.
+   *
+   * Dar se ia pe calea blanda, si asta e o indreptare a felului in care am
+   * facut-o intai. Intai chema reincarcaDeLaZero(): stergea cache-urile,
+   * scotea service worker-ul si cerea pagina din nou. Merge — pana cand
+   * reteaua se intrerupe exact intre stergere si incarcare. Atunci aplicatia
+   * ramane fara nimic: fara service worker, fara invelisul salvat, fara
+   * pagina. Adica tocmai pe un telefon din subsolul spitalului, unde
+   * aplicatia trebuia sa mearga si fara semnal, ea nu se mai deschide deloc.
+   * Am aruncat singura plasa de siguranta ca sa pun alta in locul ei.
+   *
+   * Acum se cere service worker-ului sa aduca versiunea noua si, cand o are
+   * pregatita, se trece pe ea. Pana atunci cea veche ramane intreaga pe
+   * dispozitiv: in cel mai rau caz omul lucreaza mai departe pe ce avea, ceea
+   * ce e exact ce vrem. Stergerea in lege ramane, dar numai in mana omului —
+   * pe banda si pe butonul din Configurare, unde apasa cineva care se uita la
+   * ecran si are semnal.
    *
    * Numai la pornire. Dupa aceea ramane banda: un bundle schimbat in mijlocul
    * unei scanari ar pierde paginile deja fotografiate, si asta chiar trebuie
@@ -73,20 +87,54 @@ const AppStatusBar: React.FC = () => {
       /*
        * O singura incercare pentru fiecare versiune publicata, tinuta pe tab.
        *
-       * Fara ea, o reincarcare care nu rezolva nimic — un proxy care serveste
-       * mai departe un index.html vechi, o stocare blocata — ar reporni pagina
-       * la nesfarsit, si aplicatia n-ar mai fi de folosit deloc. Asa, se
-       * incearca o data; daca tot nu s-a schimbat nimic, ramane banda, care
-       * spune pe fata de la ce versiune la ce versiune.
+       * Fara ea, o innoire care nu rezolva nimic — un proxy care serveste mai
+       * departe un index.html vechi, o stocare blocata — ar reporni pagina la
+       * nesfarsit, si aplicatia n-ar mai fi de folosit deloc. Asa, se incearca
+       * o data; daca tot nu s-a schimbat nimic, ramane banda, care spune pe
+       * fata de la ce versiune la ce versiune.
        */
       let incercata = '';
       try { incercata = sessionStorage.getItem(CHEIE_INCERCARE) || ''; } catch { /* sessionStorage blocat */ }
       if (incercata === v.publicata) return;
       try { sessionStorage.setItem(CHEIE_INCERCARE, v.publicata); } catch { /* atunci nu incercam deloc */ return; }
 
-      reincarcaDeLaZero();
+      /*
+       * Se cere versiunea noua, nu se arunca cea veche.
+       *
+       * update() aduce service worker-ul nou si il lasa sa astepte; cand e
+       * gata, useRegisterSW ridica needRefresh, si de acolo il aplicam.
+       * Daca nu vine niciunul — fisierul nu se poate aduce, serverul tace —
+       * nu se intampla nimic rau: ramane banda si copia de pe dispozitiv.
+       */
+      /*
+       * Prin navigator.serviceWorker.ready, nu prin inregistrarea retinuta:
+       * la pornire ea inca nu exista — inregistrarea vine cu cateva sute de
+       * milisecunde mai tarziu decat intrebarea asta — si innoirea ceruta pe
+       * ea s-ar pierde tocmai la prima deschidere, adica tocmai atunci cand
+       * conteaza.
+       */
+      navigator.serviceWorker?.ready
+        .then(r => r.update())
+        .catch(() => { /* ramane banda */ });
     });
   };
+
+  /*
+   * Versiunea noua, pregatita de service worker, se aplica singura o data.
+   *
+   * Numai cand innoirea a fost ceruta de aplicatie la pornire — adica s-a pus
+   * semnul in sessionStorage. Altfel, o versiune gasita in mijlocul zilei ar
+   * schimba bundle-ul sub mana omului, si asta ramane la banda.
+   */
+  const aplicatSingur = useRef(false);
+  useEffect(() => {
+    if (!needRefresh || aplicatSingur.current) return;
+    let ceruta = '';
+    try { ceruta = sessionStorage.getItem(CHEIE_INCERCARE) || ''; } catch { /* blocat */ }
+    if (!ceruta) return;
+    aplicatSingur.current = true;
+    updateServiceWorker(true).catch(() => { /* ramane banda */ });
+  }, [needRefresh, updateServiceWorker]);
 
   useEffect(() => {
     const PAUZA = 5 * 60 * 1000;
