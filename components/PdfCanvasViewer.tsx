@@ -1,6 +1,7 @@
 
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { Loader2, ChevronLeft, ChevronRight, ZoomIn, ZoomOut, AlertCircle, Maximize2, MoveHorizontal } from 'lucide-react';
+import { deschidePdf, inchidePdf } from '../services/pdfLucru';
 
 interface PdfCanvasViewerProps {
   data: ArrayBuffer;
@@ -30,16 +31,21 @@ const PdfCanvasViewer: React.FC<PdfCanvasViewerProps> = ({ data, onFail }) => {
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState(false);
 
-  // Load the document once
+  /*
+   * Documentul se deschide pe firul comun al aplicatiei si se inchide cand
+   * vizualizatorul pleaca sau primeste alt fisier. Pana acum ramanea deschis
+   * — cu firul lui de executie — pana se inchidea pagina: cine rasfoia o suta
+   * de facturi lasa o suta de fire vii in urma.
+   */
   useEffect(() => {
     let cancelled = false;
+    let deschis: any = null;
     (async () => {
       try {
-        const pdfjsLib = await import('pdfjs-dist');
-        pdfjsLib.GlobalWorkerOptions.workerSrc = new URL('pdfjs-dist/build/pdf.worker.min.mjs', import.meta.url).href;
         // pdf.js takes ownership of the buffer, so hand it a copy
-        const pdf = await pdfjsLib.getDocument({ data: data.slice(0) }).promise;
-        if (cancelled) return;
+        const pdf = await deschidePdf(data.slice(0));
+        deschis = pdf;
+        if (cancelled) { void inchidePdf(pdf); return; }
         pdfRef.current = pdf;
         setNumPages(pdf.numPages);
         setPageNum(1);
@@ -47,7 +53,12 @@ const PdfCanvasViewer: React.FC<PdfCanvasViewerProps> = ({ data, onFail }) => {
         if (!cancelled) { setError(true); onFail(); }
       }
     })();
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+      try { renderTaskRef.current?.cancel(); } catch { /* deja gata */ }
+      if (deschis) void inchidePdf(deschis);
+      if (pdfRef.current === deschis) pdfRef.current = null;
+    };
   }, [data, onFail]);
 
   // Render the current page, fitted to the container width

@@ -13,6 +13,7 @@ import { AlegeReferat } from './LegaturaReferat';
 const FileViewer = React.lazy(() => import('./FileViewer'));
 import useEscape from './useEscape';
 import CampData from './CampData';
+import CampBani from './CampBani';
 import ConfirmDialog from './ConfirmDialog';
 import Pager, { usePagination, PageSizePicker } from './Pager';
 import SablonPanel from './SablonPanel';
@@ -26,7 +27,6 @@ import { citesteFundamentareDinWord } from '../services/achizitieWordParse';
 import { citesteFundamentarePdf } from '../services/achizitiePdf';
 import { fundamentareaDinReferat } from '../services/fundamentareDinReferat';
 import { COTA_TVA, cuTva, faraTva } from '../services/tva';
-import { citesteBani } from '../services/bani';
 
 /**
  * Documentul de fundamentare, in forma pe care o cere legea.
@@ -1369,7 +1369,7 @@ const FoundationDocManager: React.FC<Props> = ({
                 <Sectiune nr={4} titlu="Valoarea" icoana={<Wallet className="w-4 h-4" />}>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <Camp eticheta="Influente +/− (suma de acum)" ajutor="Negativ pentru o diminuare.">
-                      <CampBani valoare={form.influence} moneda={form.currency} mare
+                      <CampBaniDf valoare={form.influence} moneda={form.currency} mare
                         eticheta="Influenta, suma cu care se schimba valoarea"
                         onChange={n => setForm(p => ({ ...p, influence: n }))} />
                     </Camp>
@@ -1408,7 +1408,7 @@ const FoundationDocManager: React.FC<Props> = ({
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
                     <Camp eticheta="Valoarea la revizia precedenta" ajutor="Zero la un document nou; la revizii, totalul de data trecuta.">
-                      <CampBani valoare={form.previousValue} moneda={form.currency}
+                      <CampBaniDf valoare={form.previousValue} moneda={form.currency}
                         eticheta="Valoarea la revizia precedenta"
                         onChange={n => setForm(p => ({ ...p, previousValue: n }))} />
                     </Camp>
@@ -1442,7 +1442,7 @@ const FoundationDocManager: React.FC<Props> = ({
                       <div className="grid grid-cols-1 sm:grid-cols-[1fr_8rem] gap-3">
                         {/* Randul de bifat de sub tabel. */}
                         <Camp eticheta="Ramane in suma de ___ (randul de sub tabel)">
-                          <CampBani valoare={form.remainingAmount} moneda={form.currency}
+                          <CampBaniDf valoare={form.remainingAmount} moneda={form.currency}
                             placeholder="Gol, randul ramane cu puncte"
                             eticheta="Suma de pe randul ramane in suma de"
                             onChange={n => setForm(p => ({ ...p, remainingAmount: n }))} />
@@ -1616,7 +1616,7 @@ const FoundationDocManager: React.FC<Props> = ({
                       </Camp>
                       {/* Plafonul din care trag alocarile lunare. */}
                       <Camp eticheta="Valoarea acordului-cadru">
-                        <CampBani valoare={form.frameworkTotal} moneda={form.currency} alb
+                        <CampBaniDf valoare={form.frameworkTotal} moneda={form.currency} alb
                           placeholder="Gol, nu se urmareste"
                           eticheta="Valoarea totala a acordului-cadru"
                           onChange={n => setForm(p => ({ ...p, frameworkTotal: n }))} />
@@ -1769,39 +1769,14 @@ const Camp = ({ eticheta, obligatoriu, ajutor, children }: {
   </div>
 );
 
-const CampBani: React.FC<{
-  valoare: number;
-  onChange: (n: number) => void;
-  moneda?: string;
-  placeholder?: string;
-  eticheta: string;
-  mare?: boolean;
-  alb?: boolean;
-}> = ({ valoare, onChange, moneda = 'RON', placeholder = '0,00', eticheta, mare, alb }) => {
-  /* Cat timp se scrie, textul e al omului; la iesire se aseaza frumos. */
-  const [text, setText] = useState(valoare ? fmt(valoare) : '');
-  const [scriu, setScriu] = useState(false);
-  useEffect(() => { if (!scriu) setText(valoare ? fmt(valoare) : ''); }, [valoare, scriu]);
-
-  return (
-    <div className="relative">
-      <input
-        inputMode="decimal"
-        value={text}
-        aria-label={eticheta}
-        placeholder={placeholder}
-        onFocus={() => setScriu(true)}
-        onChange={e => { setText(e.target.value); onChange(citesteBani(e.target.value)); }}
-        onBlur={() => { setScriu(false); setText(valoare ? fmt(valoare) : ''); }}
-        className={`camp tabular-nums ${alb ? 'bg-white' : ''} ${mare ? '!text-[17px] !font-black' : ''}`}
-        style={{ paddingRight: '3.5rem' }}
-      />
-      <span className="absolute right-4 top-1/2 -translate-y-1/2 text-[11px] font-black text-slate-400 pointer-events-none">
-        {moneda}
-      </span>
-    </div>
-  );
-};
+/** Suma, in forma campurilor din formularul asta. */
+const CampBaniDf: React.FC<{
+  valoare: number; onChange: (n: number) => void; moneda?: string;
+  placeholder?: string; eticheta: string; mare?: boolean; alb?: boolean;
+}> = ({ mare, alb, ...rest }) => (
+  <CampBani {...rest}
+    className={`camp ${alb ? 'bg-white' : ''} ${mare ? '!text-[17px] !font-black' : ''}`} />
+);
 
 /**
  * O parte a formularului, cu numar si titlu.

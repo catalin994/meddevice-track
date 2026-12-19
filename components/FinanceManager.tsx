@@ -3,7 +3,8 @@ import React, { useState, useMemo, useCallback, useRef, Suspense, lazy } from 'r
 import {
   Receipt, ShieldCheck, TrendingUp, Plus, X, Search, Loader2, Upload, FileText,
   CheckCircle, AlertTriangle, Clock, Trash2, Pencil, Download, Wallet, CalendarClock, Landmark,
-  FolderOpen, FileSpreadsheet, FileSignature, ShoppingCart, FolderTree
+  FolderOpen, FileSpreadsheet, FileSignature, ShoppingCart, FolderTree,
+  Eye,
 } from 'lucide-react';
 import { MedicalDevice, Invoice, InvoiceStatus, Contract, Referat, FoundationDoc, Comanda, normaliseInvoiceStatus } from '../types';
 import ContractManager from './ContractManager';
@@ -19,6 +20,9 @@ import { extractInvoiceFields, pdfItemsToText } from '../services/invoiceParse';
 import {
   triaza, gasesteRaport, iaCuvintele, punCuvintele, CUVINTE_IMPLICITE, RaportGasit,
 } from '../services/trierFacturi';
+import { deschidePdf, inchidePdf, textulPaginilor } from '../services/pdfLucru';
+import CampBani from './CampBani';
+const VerificaFacturi = React.lazy(() => import('./VerificaFacturi'));
 import { potrivesteAparate, deLegatSingur, Potrivire } from '../services/asociereAparate';
 import { notify } from '../services/notices';
 import { scrieTabel } from '../services/exportExcel';
@@ -90,10 +94,18 @@ const STATUS_LABELS: Record<InvoiceStatus, string> = {
 };
 
 
-interface BulkDraft {
+export interface BulkDraft {
   /** Cheie stabila: randurile se sterg din lista, iar indicele se muta. */
   key: string;
   include: boolean;
+  /**
+   * Hotarat de om, nu de regula.
+   *
+   * Bifa de la citire e o presupunere a aplicatiei, dupa cuvinte. Fara semnul
+   * asta nu se putea spune, intr-un teanc de trei sute, care au fost deja
+   * privite si care doar au ramas cum le-a pus regula.
+   */
+  verificata?: boolean;
   isDuplicate: boolean;
   invoiceNumber: string;
   supplier: string;
@@ -192,8 +204,12 @@ const FinanceManager: React.FC<FinanceManagerProps> = ({
   const [cautaAparat, setCautaAparat] = useState('');
 
   const bifate = useMemo(() => (bulkDrafts || []).filter(d => d.include).length, [bulkDrafts]);
-  /** "ale mele" / "fara raport" / tot ce e in folder. */
-  const [bulkVedere, setBulkVedere] = useState<'ALE_MELE' | 'FARA_RAPORT' | 'TOT'>('ALE_MELE');
+  /** "ale mele" / "fara raport" / cele inca nehotarate / tot ce e in folder. */
+  const [bulkVedere, setBulkVedere] = useState<'ALE_MELE' | 'FARA_RAPORT' | 'NEVERIFICATE' | 'TOT'>('ALE_MELE');
+  /** Verificarea una cate una: ordinea facturilor, fixata cand a pornit. */
+  const [verific, setVerific] = useState<string[] | null>(null);
+  /** Inchiderea listei citite, cand ar pierde munca. */
+  const [intrebInchidereBulk, setIntrebInchidereBulk] = useState(false);
   // Lista de cuvinte e a lor, nu a mea: fiecare spital scrie altfel pe facturi,
   // iar o regula pe care n-o poti corecta devine repede una in care nu ai
   // incredere. Se schimba din aceeasi fereastra, si se aplica pe loc.
@@ -205,6 +221,7 @@ const FinanceManager: React.FC<FinanceManagerProps> = ({
       aleMele: d.filter(x => x.aMea).length,
       poate: d.filter(x => x.poate).length,
       faraRaport: d.filter(x => (x.aMea || x.poate) && !x.raport).length,
+      neverificate: d.filter(x => !x.verificata).length,
     };
   }, [bulkDrafts]);
   const bulkVizibile = useMemo(() => {
@@ -212,6 +229,7 @@ const FinanceManager: React.FC<FinanceManagerProps> = ({
     const dupaVedere = (bulkDrafts || []).filter(d =>
       bulkVedere === 'TOT' ? true
       : bulkVedere === 'FARA_RAPORT' ? ((d.aMea || d.poate) && !d.raport)
+      : bulkVedere === 'NEVERIFICATE' ? !d.verificata
       : (d.aMea || d.poate));
     if (!q) return dupaVedere;
     return dupaVedere.filter(d =>
@@ -334,9 +352,13 @@ const FinanceManager: React.FC<FinanceManagerProps> = ({
         reader.readAsDataURL(new Blob([arrayBuffer], { type: 'application/pdf' }));
       });
 
-      const pdfjsLib = await import('pdfjs-dist');
-      pdfjsLib.GlobalWorkerOptions.workerSrc = new URL('pdfjs-dist/build/pdf.worker.min.mjs', import.meta.url).href;
-      const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+      const pdf = await deschidePdf(arrayBuffer);
+      // Documentul se inchide la sfarsit, orice s-ar intampla: altfel ramane
+      // viu in memorie, cu firul lui, pana se inchide pagina.
+      let text = '';
+      let prinOcr = false;
+      let ocrEsuat = '';
+      try {
       // O pagina o data: coordonatele o iau de la capat la fiecare pagina, iar
       // randurile se reconstruiesc din ele.
       const pagini: string[] = [];
@@ -344,7 +366,7 @@ const FinanceManager: React.FC<FinanceManagerProps> = ({
         const content = await (await pdf.getPage(i)).getTextContent();
         pagini.push(pdfItemsToText(content.items as any));
       }
-      let text = pagini.join('\n');
+      text = pagini.join('\n');
 
       // Textul propriu al PDF-ului se arata din acest moment, chiar daca e
       // slab si chiar daca OCR-ul de mai jos nu porneste: "PDF-ul nu contine
@@ -353,8 +375,6 @@ const FinanceManager: React.FC<FinanceManagerProps> = ({
 
       // Factura scanata nu are text, are o poza a paginii. Fara asta, toate
       // campurile ieseau goale si nimic nu spunea de ce.
-      let prinOcr = false;
-      let ocrEsuat = '';
       if (needsOcr(text)) {
         setExtractNote('PDF-ul pare scanat — se citeste cu OCR, dureaza putin...');
         try {
@@ -367,6 +387,9 @@ const FinanceManager: React.FC<FinanceManagerProps> = ({
           // spus asta, nu "a esuat".
           ocrEsuat = 'PDF-ul e scanat (nu contine text), iar motorul OCR nu s-a putut incarca — verifica internetul sau completeaza manual';
         }
+      }
+      } finally {
+        await inchidePdf(pdf);
       }
       const fields = extractInvoiceFields(text, file.name, devices, globalContracts);
       if (prinOcr) setReadLines(fields.lines);
@@ -435,7 +458,15 @@ const FinanceManager: React.FC<FinanceManagerProps> = ({
    * si dintr-o mana care trage un teanc de PDF-uri peste pagina.
    */
   const proceseazaFacturi = useCallback(async (toate: File[]) => {
-    const files = toate.filter(f => f.type === 'application/pdf' || f.name.toLowerCase().endsWith('.pdf'));
+    /*
+     * In ordinea din folder, cum le vede omul pe calculator. Browserul le da
+     * dintr-un folder in ce ordine vrea el, si verificarea una cate una ar fi
+     * sarit de la factura 48 la 5 si apoi la 54.
+     */
+    const cale = (f: File) => ((f as any).webkitRelativePath as string) || f.name;
+    const files = toate
+      .filter(f => f.type === 'application/pdf' || f.name.toLowerCase().endsWith('.pdf'))
+      .sort((a, b) => cale(a).localeCompare(cale(b), 'ro', { numeric: true, sensitivity: 'base' }));
     if (files.length === 0) {
       // Un folder de facturi are si altceva in el. Tacerea ar parea defectiune.
       notify(toate.length
@@ -450,26 +481,47 @@ const FinanceManager: React.FC<FinanceManagerProps> = ({
     setBulkDrafts(null);
     const cuvinte = iaCuvintele();
 
-    const pdfjsLib = await import('pdfjs-dist');
-    pdfjsLib.GlobalWorkerOptions.workerSrc = new URL('pdfjs-dist/build/pdf.worker.min.mjs', import.meta.url).href;
-
     const existingNumbers = new Set(invoices.map(i => i.invoiceNumber.toLowerCase().trim()).filter(Boolean));
     const seenInBatch = new Set<string>();
-    const drafts: BulkDraft[] = [];
+    const drafts: (BulkDraft | undefined)[] = new Array(files.length);
 
+    /*
+     * Textul fiecarei facturi, cate trei deodata pe firul comun.
+     *
+     * Una dupa alta, citirea astepta la fiecare pagina dupa firul de lucru, care
+     * statea apoi degeaba cat se analiza textul. Cu trei in zbor, firul are
+     * mereu ceva de facut. Mai multe n-ar ajuta — e un singur fir — si ar tine
+     * mai multe facturi deodata in memorie.
+     */
+    const texte: (string | Error)[] = new Array(files.length);
+    let urmatoarea = 0;
+    let gata = 0;
+    const lucreaza = async () => {
+      while (urmatoarea < files.length) {
+        const fi = urmatoarea++;
+        try {
+          const pagini = await textulPaginilor(await files[fi].arrayBuffer(), items => pdfItemsToText(items));
+          texte[fi] = pagini.join('\n');
+        } catch (err: any) {
+          texte[fi] = err instanceof Error ? err : new Error(String(err));
+        }
+        setBulkProgress({ done: ++gata, total: files.length });
+      }
+    };
+    await Promise.all([lucreaza(), lucreaza(), lucreaza()]);
+
+    /*
+     * Analiza, apoi, in ordinea fisierelor. Duplicatele din acelasi folder se
+     * recunosc dupa ordinea lor — prima e originalul — si citite in paralel ar
+     * fi iesit la intamplare care e care.
+     */
     for (let fi = 0; fi < files.length; fi++) {
       const file = files[fi];
       const cale = ((file as any).webkitRelativePath as string || '')
         .split('/').slice(0, -1).join('/');
       try {
-        const arrayBuffer = await file.arrayBuffer();
-        const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
-        const pagini: string[] = [];
-        for (let p = 1; p <= pdf.numPages; p++) {
-          const content = await (await pdf.getPage(p)).getTextContent();
-          pagini.push(pdfItemsToText(content.items as any));
-        }
-        const text = pagini.join('\n');
+        const text = texte[fi];
+        if (text instanceof Error) throw text;
 
         const fields = extractInvoiceFields(text, file.name, devices, globalContracts);
         const dataFact = fields.issueDate || new Date().toISOString().split('T')[0];
@@ -478,7 +530,7 @@ const FinanceManager: React.FC<FinanceManagerProps> = ({
         const isDuplicate = !!numKey && (existingNumbers.has(numKey) || seenInBatch.has(numKey));
         if (numKey) seenInBatch.add(numKey);
 
-        drafts.push({
+        drafts[fi] = ({
           key: `${fi}-${file.name}`,
           // Bifate din start doar cele recunoscute ca ale noastre: dintr-un
           // folder de treizeci, restul nu are ce cauta in aplicatie.
@@ -504,7 +556,7 @@ const FinanceManager: React.FC<FinanceManagerProps> = ({
           cale,
         });
       } catch (err: any) {
-        drafts.push({
+        drafts[fi] = ({
           key: `${fi}-${file.name}`,
           include: false, isDuplicate: false,
           invoiceNumber: file.name.replace(/\.pdf$/i, ''), supplier: '', amount: 0, currency: 'RON',
@@ -514,11 +566,10 @@ const FinanceManager: React.FC<FinanceManagerProps> = ({
           eroare: err?.message ? `Nu s-a putut citi: ${err.message}` : 'Nu s-a putut citi PDF-ul',
         });
       }
-      setBulkProgress({ done: fi + 1, total: files.length });
     }
 
     setIsBulkProcessing(false);
-    setBulkDrafts(drafts);
+    setBulkDrafts(drafts.filter(Boolean) as BulkDraft[]);
     if (bulkInputRef.current) bulkInputRef.current.value = '';
   }, [devices, globalContracts, invoices]);
 
@@ -1212,7 +1263,7 @@ const FinanceManager: React.FC<FinanceManagerProps> = ({
                   {bulkDrafts.some(d => d.eroare) && <span className="text-red-500"> · {bulkDrafts.filter(d => d.eroare).length} necitite</span>}
                 </p>
               </div>
-              <button onClick={() => setBulkDrafts(null)} aria-label="Inchide" className="p-3 bg-white text-slate-500 rounded-2xl hover:text-slate-900 transition shadow-sm border border-slate-200"><X className="w-5 h-5" /></button>
+              <button onClick={() => setIntrebInchidereBulk(true)} aria-label="Inchide" className="p-3 bg-white text-slate-500 rounded-2xl hover:text-slate-900 transition shadow-sm border border-slate-200"><X className="w-5 h-5" /></button>
             </div>
 
             {/*
@@ -1224,8 +1275,9 @@ const FinanceManager: React.FC<FinanceManagerProps> = ({
               {([
                 ['ALE_MELE', `Ale mele (${numarate.aleMele + numarate.poate})`],
                 ['FARA_RAPORT', `Fara raport de service (${numarate.faraRaport})`],
+                ['NEVERIFICATE', `Neverificate (${numarate.neverificate})`],
                 ['TOT', `Toate (${bulkDrafts.length})`],
-              ] as ['ALE_MELE' | 'FARA_RAPORT' | 'TOT', string][]).map(([id, text]) => (
+              ] as ['ALE_MELE' | 'FARA_RAPORT' | 'NEVERIFICATE' | 'TOT', string][]).map(([id, text]) => (
                 <button key={id} onClick={() => setBulkVedere(id)}
                   className={`px-4 py-2 rounded-xl text-[11px] font-black uppercase tracking-wide transition ${
  bulkVedere === id ? 'bg-slate-900 text-white shadow-lg' : 'bg-slate-50 text-slate-600 hover:text-slate-900'
@@ -1233,6 +1285,18 @@ const FinanceManager: React.FC<FinanceManagerProps> = ({
                   {text}
                 </button>
               ))}
+              {/*
+                Drumul obisnuit printr-un teanc mare: una cate una, cu factura
+                deschisa. Merge prin lista vazuta acum — "Ale mele" sau "Toate",
+                cu cautarea pusa — in ordinea ei.
+              */}
+              <button onClick={() => setVerific(bulkVizibile.map(d => d.key))}
+                disabled={bulkVizibile.length === 0}
+                className="ml-auto px-5 py-2.5 bg-blue-600 text-white rounded-xl text-[12px] font-black shadow-lg shadow-blue-600/20 hover:bg-blue-700 transition active:scale-95 disabled:opacity-40 flex items-center gap-2">
+                <Eye className="w-4 h-4" />
+                Verifica una cate una
+                <span className="px-1.5 py-0.5 bg-white/20 rounded-md text-[11px] tabular-nums">{bulkVizibile.length}</span>
+              </button>
             </div>
 
             {/* Ce se poate face cu lista intreaga, ca sa nu se bifeze o suta de randuri unul cate unul */}
@@ -1285,7 +1349,7 @@ const FinanceManager: React.FC<FinanceManagerProps> = ({
               )}
               {bulkVizibile.map(d => (
                 <div key={d.key} className={`grid grid-cols-1 lg:grid-cols-[24px_1fr_1.1fr_1.5fr_128px_112px_80px_104px_76px] gap-3 items-center p-4 rounded-2xl border transition ${d.eroare ? 'bg-red-50/60 border-red-200' : d.isDuplicate ? 'bg-amber-50/60 border-amber-200' : d.include ? 'bg-white border-slate-200' : 'bg-slate-50 border-slate-100 opacity-60'}`}>
-                  <button onClick={() => updateBulkDraft(d.key, { include: !d.include })}
+                  <button onClick={() => updateBulkDraft(d.key, { include: !d.include, verificata: true })}
                     aria-label={`${d.include ? 'Nu pastra' : 'Pastreaza'} factura ${d.invoiceNumber}`}
                     className={`w-6 h-6 rounded-lg border-2 flex items-center justify-center shrink-0 transition ${d.include ? 'bg-blue-600 border-blue-600 text-white' : 'border-slate-300 bg-white'}`}>
                     {d.include && <CheckCircle className="w-4 h-4" />}
@@ -1342,8 +1406,8 @@ const FinanceManager: React.FC<FinanceManagerProps> = ({
                   <input type="date" value={d.issueDate} onChange={e => updateBulkDraft(d.key, { issueDate: e.target.value })}
                     aria-label="Data emiterii"
                     className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2 py-2 text-xs font-bold outline-none" />
-                  <input type="number" step="0.01" value={d.amount || ''} onChange={e => updateBulkDraft(d.key, { amount: parseFloat(e.target.value) || 0 })} placeholder="0.00"
-                    aria-label="Suma"
+                  <CampBani valoare={d.amount} onChange={n => updateBulkDraft(d.key, { amount: n })} moneda=""
+                    eticheta="Suma"
                     className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-xs font-bold outline-none text-right" />
                   <select value={d.currency} onChange={e => updateBulkDraft(d.key, { currency: e.target.value })}
                     aria-label="Moneda"
@@ -1400,7 +1464,7 @@ const FinanceManager: React.FC<FinanceManagerProps> = ({
                   : 'Facturile se salveaza ca neincarcate in ConectX — le bifezi dupa ce le urci'}
               </p>
               <div className="flex gap-3">
-                <button onClick={() => setBulkDrafts(null)} className="px-8 py-4 text-slate-500 font-bold text-[13px] tracking-normal">Anuleaza</button>
+                <button onClick={() => setIntrebInchidereBulk(true)} className="px-8 py-4 text-slate-500 font-bold text-[13px] tracking-normal">Anuleaza</button>
                 <button onClick={descarcaPachetele} disabled={seFacePachet || bifate === 0}
                   title="Scoate fisierele rasfirate — factura si raportul ei, fiecare separat, gata de urcat unul cate unul"
                   className="px-6 py-4 bg-slate-900 text-white rounded-2xl font-bold text-[13px] tracking-normal hover:bg-slate-800 transition active:scale-95 disabled:opacity-50 flex items-center gap-2">
@@ -1415,6 +1479,23 @@ const FinanceManager: React.FC<FinanceManagerProps> = ({
               </div>
             </div>
           </div>
+
+          {verific && (
+            <React.Suspense fallback={null}>
+              <VerificaFacturi
+                chei={verific}
+                drafts={bulkDrafts}
+                devicesMap={devicesMap}
+                onSchimba={updateBulkDraft}
+                onAparate={key => { setAparateLa(key); setCautaAparat(''); }}
+                onSalveaza={() => { setVerific(null); void handleBulkSave(); }}
+                onScoateFisierele={() => { void descarcaPachetele(); }}
+                seSalveaza={isBulkSaving}
+                blocat={!!aparateLa || cuvinteDeschis || intrebInchidereBulk}
+                onInchide={() => setVerific(null)}
+              />
+            </React.Suspense>
+          )}
 
           {/* Aparatele unei facturi: ce s-a gasit, de ce, si ce se poate schimba. */}
           {aparateLa && (() => {
@@ -1490,6 +1571,21 @@ const FinanceManager: React.FC<FinanceManagerProps> = ({
               </div>
             );
           })()}
+
+          <ConfirmDialog
+            open={intrebInchidereBulk}
+            tone="neutral"
+            title="Inchizi lista facturilor citite?"
+            body={<>
+              Cele <span className="font-black text-slate-900">{bulkDrafts.length}</span> facturi citite
+              {numarate.neverificate < bulkDrafts.length && <> si hotararile tale despre {bulkDrafts.length - numarate.neverificate} dintre ele</>}
+              {' '}se pierd — nimic nu s-a salvat inca. Fisierele raman pe disc.
+            </>}
+            confirmLabel="Inchide fara sa salvez"
+            cancelLabel="Inapoi la lista"
+            onCancel={() => setIntrebInchidereBulk(false)}
+            onConfirm={() => { setIntrebInchidereBulk(false); setVerific(null); setBulkDrafts(null); }}
+          />
 
           {cuvinteDeschis && (
             <div className="fixed inset-0 z-[560] scrim flex items-center justify-center p-4">
