@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   FolderOpen, Plus, Search, X, Pencil, Trash2, Download, Upload, Loader2,
   Paperclip, Link2, Unlink, FileDown, CalendarClock, Eye, CheckCircle, Box,
+  FileSignature, FileText, PenLine, ChevronDown, Building2, Wallet, Landmark,
 } from 'lucide-react';
 import {
   FoundationDoc, FoundationDocType, FOUNDATION_DOC_RO, Referat, DeviceFile, MedicalDevice,
@@ -11,6 +12,7 @@ import Portal from './Portal';
 import { AlegeReferat } from './LegaturaReferat';
 const FileViewer = React.lazy(() => import('./FileViewer'));
 import useEscape from './useEscape';
+import CampData from './CampData';
 import ConfirmDialog from './ConfirmDialog';
 import Pager, { usePagination, PageSizePicker } from './Pager';
 import SablonPanel from './SablonPanel';
@@ -24,6 +26,7 @@ import { citesteFundamentareDinWord } from '../services/achizitieWordParse';
 import { citesteFundamentarePdf } from '../services/achizitiePdf';
 import { fundamentareaDinReferat } from '../services/fundamentareDinReferat';
 import { COTA_TVA, cuTva, faraTva } from '../services/tva';
+import { citesteBani } from '../services/bani';
 
 /**
  * Documentul de fundamentare, in forma pe care o cere legea.
@@ -264,12 +267,42 @@ const FoundationDocManager: React.FC<Props> = ({
   const [leg, setLeg] = useState<FoundationDoc | null>(null);
 
   /*
+   * De unde a pornit documentul nou.
+   *
+   * Sunt patru drumuri, si fiecare scuteste altceva de tastat: din referat
+   * vine aproape tot, din documentul deja scris vine tot ce e pe el, luna
+   * urmatoare vine din cea trecuta, si mai ramane scrisul de mana. Pana acum
+   * formularul nu le arata: se deschidea direct pe douazeci de campuri goale,
+   * iar zona care citea documentul si completa singura statea la capatul lor.
+   */
+  const [pornit, setPornit] = useState<
+    { fel: 'referat' | 'document' | 'luna'; eticheta: string } | { fel: 'mana' | 'editare' } | null
+  >(null);
+  /** Fereastra de ales referatul: ca sa porneasca documentul din el, sau doar ca sa-l lege. */
+  const [alegReferat, setAlegReferat] = useState<'porneste' | 'leaga' | null>(null);
+  /** Partile formularului deschise, dintre cele care se pot strange. */
+  const [deschise, setDeschise] = useState<Set<string>>(new Set());
+  const comuta = useCallback((cheie: string) => setDeschise(p => {
+    const n = new Set(p);
+    if (n.has(cheie)) n.delete(cheie); else n.add(cheie);
+    return n;
+  }), []);
+  /** Cum arata formularul cand s-a deschis — ca sa se stie daca s-a scris ceva in el. */
+  const [laDeschidere, setLaDeschidere] = useState('');
+  const [intrebInchidere, setIntrebInchidere] = useState(false);
+
+  /*
    * Cat timp documentul e deschis la vedere, Escape il inchide numai pe el.
    *
    * Fara asta, apasarea ajungea la amandoua deodata: se inchidea si
    * vizualizatorul, si formularul de sub el — adica tocmai ce completai.
    */
-  useEscape(() => setEditez(false), editez && !vad);
+  /*
+   * Escape nu mai arunca formularul pe loc: cere inchiderea, care intreaba
+   * daca s-a scris ceva. Douazeci de campuri completate, pierdute de o tasta
+   * apasata din obisnuinta, sunt o jumatate de ora de munca.
+   */
+  useEscape(() => cereInchidere(), editez && !vad && !alegReferat && !intrebInchidere);
 
   const referateDupaId = useMemo(() => new Map(referate.map(r => [r.id, r])), [referate]);
   const referatFiltrat = filtruReferat ? referateDupaId.get(filtruReferat) : null;
@@ -301,11 +334,32 @@ const FoundationDocManager: React.FC<Props> = ({
   const { pageItems, page, pageSize, setPageSize, pageCount, goToPage, topRef } =
     usePagination(filtrate, 'meditrack_fundamentare_page_size');
 
+  /** Ce se tine minte la deschidere, ca sa se stie la inchidere daca s-a schimbat ceva. */
+  const instantaneu = (f: ReturnType<typeof gol>, d: string[]) => JSON.stringify({ f, d });
+
+  /*
+   * Partile care pornesc stranse: incadrarea bugetara, cand e deja tinuta
+   * minte de la documentul trecut. Restul pornesc deschise sau inchise dupa
+   * cum au ceva in ele.
+   */
+  const deschiseLaPornire = (f: ReturnType<typeof gol>, d: string[]) => {
+    const n = new Set<string>();
+    if (!f.ssiCode || !f.program) n.add('buget');
+    if (f.shortDescription) n.add('scurta');
+    if (f.element || f.parameters || f.remainingAmount || f.currency !== 'RON') n.add('detaliiValoare');
+    if (d.length) n.add('aparate');
+    return n;
+  };
+
   const deschideNou = useCallback(() => {
-    setForm({ ...gol(), referatId: filtruReferat || '' });
+    const f = { ...gol(), referatId: filtruReferat || '' };
+    setForm(f);
     setDispozitive([]);
     setCautaDispozitiv('');
     setFrazaAtinsa(false); setDataRevizieiAtinsa(false);
+    setPornit(null);
+    setDeschise(deschiseLaPornire(f, []));
+    setLaDeschidere(instantaneu(f, []));
     setIdEditat(null); setEditez(true);
   }, [filtruReferat]);
 
@@ -320,7 +374,7 @@ const FoundationDocManager: React.FC<Props> = ({
   const deschideDinReferat = useCallback((r: Referat) => {
     const z = fundamentareaDinReferat(r);
     const g = gol();
-    setForm({
+    const f = {
       ...g,
       referatId: z.referatId,
       subject: z.subject,
@@ -342,12 +396,65 @@ const FoundationDocManager: React.FC<Props> = ({
         type: g.type, supplier: z.supplier,
         referenceNumber: z.referenceNumber, frameworkContract: '',
       }),
-    });
+    };
+    setForm(f);
     setDispozitive(z.deviceIds);
     setCautaDispozitiv('');
     setFrazaAtinsa(false); setDataRevizieiAtinsa(false);
+    setPornit({ fel: 'referat', eticheta: [r.number, r.subject].filter(Boolean).join(' · ') });
+    setDeschise(deschiseLaPornire(f, z.deviceIds));
+    // Completat din referat nu e "scris de om": inchiderea fara nicio schimbare
+    // nu are de ce sa intrebe.
+    setLaDeschidere(instantaneu(f, z.deviceIds));
     setIdEditat(null); setEditez(true);
   }, []);
+
+  /**
+   * Referatul ales din formular, nu doar legat: isi da si campurile.
+   *
+   * Pana acum lista din capul formularului doar lega documentul de referat —
+   * il alegeai, si toate campurile ramaneau goale, desi tot ce scria in ele era
+   * chiar in referatul ales. Se completeaza numai ce e gol, ca la citirea
+   * dintr-un Word: ce a apucat omul sa scrie nu se sterge. Compartimentul e
+   * singura exceptie — cel tinut minte de la documentul trecut e o presupunere,
+   * cel din referat e un fapt.
+   */
+  const aplicaReferat = useCallback((r: Referat, siSpune = true) => {
+    const z = fundamentareaDinReferat(r);
+    setForm(p => {
+      const supplier = p.supplier || z.supplier;
+      const referenceNumber = p.referenceNumber || z.referenceNumber;
+      return {
+        ...p,
+        referatId: z.referatId,
+        subject: p.subject || z.subject,
+        shortDescription: p.shortDescription || '',
+        description: p.description || z.description,
+        compartment: z.compartment || p.compartment,
+        budgetArticle: p.budgetArticle || z.budgetArticle,
+        element: p.element || z.element,
+        parameters: p.parameters || z.parameters,
+        influence: p.influence || z.influence,
+        // TVA-ul merge cu suma: daca suma era deja scrisa de om, ramane a lui.
+        vatRate: p.influence ? p.vatRate : z.vatRate,
+        currency: p.influence ? p.currency : z.currency,
+        supplier,
+        referenceNumber,
+        reference: frazaAtinsa ? p.reference : frazaPropusa({ ...p, supplier, referenceNumber }),
+      };
+    });
+    setDispozitive(d => d.length ? d : z.deviceIds);
+    if (z.deviceIds.length) setDeschise(p => new Set(p).add('aparate'));
+    // Cand se porneste din referat, banda verde din capul formularului spune
+    // asta deja; o notificare in plus ar acoperi butoanele din subsol.
+    if (siSpune) notify(`Completat din referatul ${r.number || ''}. Verifica sumele inainte sa salvezi.`, 'success');
+  }, [frazaAtinsa]);
+
+  /** Inchiderea, cu intrebare cand s-a scris ceva. */
+  const cereInchidere = useCallback(() => {
+    if (instantaneu(form, dispozitive) !== laDeschidere) setIntrebInchidere(true);
+    else setEditez(false);
+  }, [form, dispozitive, laDeschidere]);
 
   useEffect(() => {
     if (!faDinReferat) return;
@@ -371,6 +478,7 @@ const FoundationDocManager: React.FC<Props> = ({
   }, []);
 
   const deschideEditare = useCallback((d: FoundationDoc) => {
+    setLaDeschidere('');
     setForm({
       referatId: d.referatId || '', type: normaliseFoundationType(d.type),
       number: d.number || '', date: d.date,
@@ -397,9 +505,20 @@ const FoundationDocManager: React.FC<Props> = ({
     // Fraza scrisa deja nu se mai rescrie de la sine cand se schimba firma.
     setFrazaAtinsa(!!d.reference);
     setDataRevizieiAtinsa(!!d.revisionDate && d.revisionDate !== d.date);
+    setPornit({ fel: 'editare' });
     setIdEditat(d.id);
     setEditez(true);
   }, []);
+
+  /*
+   * Instantaneul editarii se ia dupa ce formularul s-a umplut — altfel s-ar
+   * compara cu formularul gol de dinainte si orice inchidere ar intreba.
+   */
+  useEffect(() => {
+    if (!editez || laDeschidere || (pornit?.fel !== 'editare' && pornit?.fel !== 'luna')) return;
+    setLaDeschidere(instantaneu(form, dispozitive));
+    if (pornit.fel === 'editare') setDeschise(deschiseLaPornire(form, dispozitive));
+  }, [editez, pornit, laDeschidere, form, dispozitive]);
 
   /*
    * Aparatele din lista: cele alese raman la vedere oricat de ingusta ar fi
@@ -475,6 +594,10 @@ const FoundationDocManager: React.FC<Props> = ({
     });
     setFrazaAtinsa(true);          // fraza vine din luna trecuta, nu se rescrie
     setDataRevizieiAtinsa(true);
+    setPornit({ fel: 'luna', eticheta: lunaRo(luna) });
+    setDispozitive(p.deviceIds || []);
+    setDeschise(new Set(['lunar']));
+    setLaDeschidere('');
     setIdEditat(null);
     setEditez(true);
   }, []);
@@ -518,6 +641,8 @@ const FoundationDocManager: React.FC<Props> = ({
       fr.readAsDataURL(file);
     });
     setForm(p => ({ ...p, fileUrl: dataUrl, fileName: file.name, filePath: undefined }));
+    // Documentul atasat dupa ce s-a pornit din referat nu schimba de unde s-a pornit.
+    setPornit(p => (!p || p.fel === 'mana') ? { fel: 'document', eticheta: file.name } : p);
 
     if (eFisierWord(file) || /\.doc$/i.test(file.name)) {
       try {
@@ -597,6 +722,14 @@ const FoundationDocManager: React.FC<Props> = ({
 
   const salveaza = useCallback(async (e: React.FormEvent) => {
     e.preventDefault();
+    /*
+     * Doua butoane trimit formularul: "Inregistreaza" si "Inregistreaza si
+     * descarca Word". Amandoua trec prin aceeasi verificare a campurilor
+     * obligatorii; al doilea scoate si documentul. Drumul obisnuit era:
+     * salvezi, cauti documentul in lista, apesi pe Word — trei pasi pentru
+     * ceva ce se face de fiecare data.
+     */
+    const siWord = (e.nativeEvent as SubmitEvent).submitter?.getAttribute('data-word') === 'da';
     setSeSalveaza(true);
     const id = idEditat || crypto.randomUUID();
     let filePath = form.filePath;
@@ -615,7 +748,7 @@ const FoundationDocManager: React.FC<Props> = ({
     // coloana "7 = 5 + 6" din formular.
     const actualizata = bani((form.previousValue || 0) + (form.influence || 0));
 
-    onUpsert({
+    const doc: FoundationDoc = {
       id,
       referatId: form.referatId || undefined,
       deviceIds: dispozitive.length ? dispozitive : undefined,
@@ -652,10 +785,13 @@ const FoundationDocManager: React.FC<Props> = ({
       filePath,
       fileUrl: inline,
       fileName: form.fileName || undefined,
-    });
+    };
+    onUpsert(doc);
     setSeSalveaza(false);
     setEditez(false);
-  }, [idEditat, form, onUpsert]);
+    notify(idEditat ? 'Documentul a fost salvat.' : `Documentul ${doc.number || ''} a fost inregistrat.`, 'success');
+    if (siWord) await descarcaWord(doc, referateDupaId.get(doc.referatId || ''));
+  }, [idEditat, form, onUpsert, dispozitive, referateDupaId]);
 
   return (
     <div className="space-y-4" ref={topRef}>
@@ -917,7 +1053,53 @@ const FoundationDocManager: React.FC<Props> = ({
         </div>
       )}
 
-      {editez && (
+      {editez && (() => {
+        const refAles = referateDupaId.get(form.referatId || '');
+        const aparateAlese = devices.filter(d => dispozitive.includes(d.id));
+        const actualizata = bani((form.previousValue || 0) + (form.influence || 0));
+        const alegePornirea = !idEditat && pornit === null;
+        /* Acordul-cadru are sens numai la contractele care trag dintr-unul. */
+        const cuAcord = form.type === FoundationDocType.CONTRACT_SUBSECVENT
+          || form.type === FoundationDocType.ACORD_CADRU
+          || !!form.frameworkContract || deschise.has('acord');
+        const frazaAcum = form.reference || frazaPropusa(form);
+        const zonaDocument = (
+          <div {...tragere.proprietati}
+            className={`p-4 rounded-2xl flex flex-wrap items-center justify-between gap-3 border-2 border-dashed transition-colors ${
+              tragere.peDeasupra ? 'bg-blue-50 border-blue-400' : 'bg-slate-50 border-slate-200'
+            }`}>
+            <div className="flex items-center gap-3 min-w-0">
+              <div className={`p-2.5 rounded-xl shrink-0 ${form.fileName ? 'bg-emerald-100 text-emerald-700' : 'bg-white text-slate-500 border border-slate-200'}`}>
+                {citesc ? <Loader2 className="w-5 h-5 animate-spin" /> : <Paperclip className="w-5 h-5" />}
+              </div>
+              <div className="min-w-0">
+                <p className="text-[13px] font-black text-slate-900 truncate">
+                  {form.fileName || 'Documentul semnat sau scanat'}
+                </p>
+                <p className="text-[11px] text-slate-500 font-semibold mt-0.5 truncate">
+                  {citesc || (tragere.peDeasupra ? 'Da-i drumul aici'
+                    : form.fileName ? 'Atasat — se pastreaza langa document'
+                    : 'Trage-l aici: Word sau PDF. Campurile goale se completeaza din el.')}
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              {(form.fileUrl || form.filePath) && (
+                <button type="button"
+                  onClick={() => setVad(documentulFundamentarii({ ...form, number: form.number || 'nou' }))}
+                  className="px-4 py-2.5 bg-white border border-slate-200 text-slate-700 rounded-xl text-[11px] font-bold hover:border-blue-300 transition flex items-center gap-2">
+                  <Eye className="w-4 h-4" /> Vezi
+                </button>
+              )}
+              <label className="px-4 py-2.5 bg-slate-900 text-white rounded-xl text-[11px] font-bold hover:bg-slate-800 transition flex items-center gap-2 cursor-pointer">
+                <Upload className="w-4 h-4" /> {form.fileName ? 'Schimba' : 'Alege fisierul'}
+                <input type="file" accept="application/pdf,image/*,.docx" onChange={ataseaza} className="hidden" />
+              </label>
+            </div>
+          </div>
+        );
+
+        return (
         <Portal>
           {/*
             Invelisul are fundal propriu si deruleaza pe dinauntru. Fara
@@ -928,280 +1110,482 @@ const FoundationDocManager: React.FC<Props> = ({
           */}
           <div className="fixed inset-0 z-[600] scrim flex items-center justify-center p-0 sm:p-6">
             <form onSubmit={salveaza}
-              className="bg-white w-full max-w-2xl h-[100dvh] sm:h-auto sm:max-h-[92dvh] overflow-hidden flex flex-col rounded-none sm:rounded-3xl shadow-2xl animate-slide-up">
-              <div className="flex items-center justify-between px-6 sm:px-8 py-5 border-b border-slate-100 bg-white shrink-0">
-                <div>
+              className="bg-white w-full max-w-3xl h-[100dvh] sm:h-auto sm:max-h-[94dvh] overflow-hidden flex flex-col rounded-none sm:rounded-3xl shadow-2xl animate-slide-up">
+              <div className="flex items-center justify-between gap-3 px-5 sm:px-8 py-4 sm:py-5 border-b border-slate-100 bg-white shrink-0">
+                <div className="min-w-0">
                   <h3 className="text-lg font-black text-slate-900 tracking-tight">
-                    {idEditat ? 'Editeaza documentul' : 'Document de fundamentare'}
+                    {idEditat ? 'Editeaza documentul de fundamentare' : 'Document de fundamentare nou'}
                   </h3>
-                  <p className="text-[11px] font-bold text-slate-500 uppercase tracking-wide mt-0.5">
-                    Justifica valoarea estimata dintr-un referat
+                  <p className="text-[12px] font-semibold text-slate-500 mt-0.5 truncate">
+                    {idEditat
+                      ? [form.number && `nr. ${form.number}`, form.subject].filter(Boolean).join(' · ') || 'Fara numar'
+                      : 'Campurile cu * sunt obligatorii. Restul se pot completa si mai tarziu.'}
                   </p>
                 </div>
-                <button type="button" onClick={() => setEditez(false)} aria-label="Inchide" className="p-3 bg-slate-50 text-slate-500 hover:text-slate-900 rounded-xl transition">
+                <button type="button" onClick={cereInchidere} aria-label="Inchide" className="p-3 bg-slate-50 text-slate-500 hover:text-slate-900 rounded-xl transition shrink-0">
                   <X className="w-5 h-5" />
                 </button>
               </div>
 
-              <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain custom-scrollbar p-6 sm:p-8 space-y-5">
-                <Camp eticheta="Referatul sustinut">
-                  <select value={form.referatId} onChange={e => setForm(p => ({ ...p, referatId: e.target.value }))}
-                    aria-label="Referatul pe care il sustine documentul" className="camp">
-                    <option value="">— Fara referat —</option>
-                    {referate.map(r => (
-                      <option key={r.id} value={r.id}>{r.number} · {r.subject.slice(0, 60)}</option>
-                    ))}
-                  </select>
-                </Camp>
+              <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain custom-scrollbar p-4 sm:p-7 space-y-4">
 
                 {/*
-                  Aparatele la care se refera documentul.
-                  De obicei drumul de la aparat la document trece prin referat.
-                  Dar nu toate documentele pornesc de la un referat — alocarile
-                  lunare pe un contract subsecvent n-au niciunul — si atunci
-                  aparatul n-avea cum sa ajunga la hartia lui.
+                  Cum incepe documentul.
+
+                  Cele trei drumuri stau primele, fiindca fiecare scuteste
+                  altceva de tastat — si zona care citea documentul si completa
+                  singura statea pana acum la capatul a douazeci de campuri,
+                  unde ajungeai abia dupa ce le completasesi de mana.
                 */}
-                {devices.length > 0 && (
-                  <div className="space-y-2">
-                    <label className="text-[11px] font-bold text-slate-500 uppercase tracking-wide ml-1">
-                      Aparate la care se refera
-                      {dispozitive.length > 0 && <span className="text-blue-600"> · {dispozitive.length} alese</span>}
-                    </label>
-                    <div className="relative">
-                      <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500" />
-                      <input value={cautaDispozitiv} onChange={e => setCautaDispozitiv(e.target.value)}
-                        placeholder="Cauta dupa nume, serie, numar de inventar sau sectie..."
-                        aria-label="Cauta aparate" className="camp" style={{ paddingLeft: '2.75rem' }} />
-                    </div>
-                    <div className="max-h-52 overflow-y-auto custom-scrollbar border-2 border-slate-100 rounded-2xl divide-y divide-slate-50">
-                      {dispozitiveFiltrate.length === 0 ? (
-                        <p className="px-4 py-3 text-[12px] font-semibold text-slate-500">
-                          {cautaDispozitiv ? 'Niciun aparat nu se potriveste.' : 'Nu e niciun aparat in evidenta.'}
+                {alegePornirea && (
+                  <div className="space-y-2.5">
+                    <p className="text-[11px] font-black uppercase tracking-wide text-slate-500 ml-1">Cum incepi?</p>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                      <button type="button" onClick={() => setAlegReferat('porneste')}
+                        disabled={referate.length === 0}
+                        className="text-left p-4 rounded-2xl border-2 border-indigo-200 bg-indigo-50 hover:border-indigo-400 transition disabled:opacity-50 disabled:cursor-not-allowed group">
+                        <FileSignature className="w-6 h-6 text-indigo-600 mb-2" />
+                        <p className="text-[14px] font-black text-indigo-950">Din referat</p>
+                        <p className="text-[11px] font-semibold text-indigo-800/80 mt-1 leading-snug">
+                          {referate.length === 0
+                            ? 'Nu e niciun referat in evidenta.'
+                            : 'Obiectul, justificarea, firma si suma cu TVA vin din referat.'}
                         </p>
-                      ) : dispozitiveFiltrate.map(d => {
-                        const ales = dispozitive.includes(d.id);
-                        return (
-                          <button key={d.id} type="button"
-                            onClick={() => setDispozitive(p => ales ? p.filter(x => x !== d.id) : [...p, d.id])}
-                            className={`w-full flex items-center gap-3 px-4 py-3 text-left transition ${ales ? 'bg-blue-50' : 'hover:bg-slate-50'}`}>
-                            <CheckCircle className={`w-4 h-4 shrink-0 ${ales ? 'text-blue-600' : 'text-slate-200'}`} />
-                            <span className="flex-1 min-w-0 truncate text-[13px] font-bold text-slate-800">{d.name}</span>
-                            <span className="text-[11px] font-mono font-bold text-slate-500 shrink-0">
-                              {d.inventoryNumber || d.serialNumber}
-                            </span>
-                          </button>
-                        );
-                      })}
+                      </button>
+
+                      <label {...tragere.proprietati}
+                        className={`text-left p-4 rounded-2xl border-2 border-dashed transition cursor-pointer ${
+                          tragere.peDeasupra ? 'border-blue-500 bg-blue-100' : 'border-blue-200 bg-blue-50 hover:border-blue-400'
+                        }`}>
+                        {citesc ? <Loader2 className="w-6 h-6 text-blue-600 mb-2 animate-spin" /> : <FileText className="w-6 h-6 text-blue-600 mb-2" />}
+                        <p className="text-[14px] font-black text-blue-950">Din documentul tau</p>
+                        <p className="text-[11px] font-semibold text-blue-800/80 mt-1 leading-snug">
+                          {citesc || (tragere.peDeasupra ? 'Da-i drumul aici'
+                            : 'Word sau PDF deja scris. Trage-l aici sau apasa — isi da singur datele.')}
+                        </p>
+                        <input type="file" accept="application/pdf,image/*,.docx" onChange={ataseaza} className="hidden" />
+                      </label>
+
+                      <button type="button" onClick={() => setPornit({ fel: 'mana' })}
+                        className="text-left p-4 rounded-2xl border-2 border-slate-200 bg-white hover:border-slate-400 transition">
+                        <PenLine className="w-6 h-6 text-slate-600 mb-2" />
+                        <p className="text-[14px] font-black text-slate-900">Completez de mana</p>
+                        <p className="text-[11px] font-semibold text-slate-500 mt-1 leading-snug">
+                          Pornesti de la zero. Compartimentul si codurile se tin minte de data trecuta.
+                        </p>
+                      </button>
                     </div>
                   </div>
                 )}
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
+                {/* De unde s-a completat, ca sa se stie ce trebuie verificat. */}
+                {pornit && (pornit.fel === 'referat' || pornit.fel === 'document' || pornit.fel === 'luna') && (
+                  <div className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-3 px-4 py-3 rounded-2xl bg-emerald-50 border-2 border-emerald-100">
+                    <CheckCircle className="w-4 h-4 text-emerald-600 shrink-0 hidden sm:block" />
+                    <p className="text-[12px] font-bold text-emerald-900 min-w-0 flex-1">
+                      {pornit.fel === 'referat' ? 'Completat din referatul '
+                        : pornit.fel === 'document' ? 'Completat din documentul '
+                        : 'Completat din luna trecuta, pentru '}
+                      <span className="font-black">{pornit.eticheta}</span>
+                      <span className="font-semibold text-emerald-800/80"> — verifica sumele si numarul inainte sa salvezi.</span>
+                    </p>
+                    {pornit.fel !== 'luna' && !idEditat && (
+                      <button type="button" onClick={() => setPornit(null)}
+                        className="self-start sm:self-auto px-3 py-1.5 bg-white border border-emerald-200 text-emerald-800 rounded-lg text-[10px] font-black uppercase tracking-wide hover:bg-emerald-100 transition shrink-0">
+                        Alt inceput
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {/* ── 1. identificare ── */}
+                <Sectiune nr={1} titlu="Identificare" icoana={<FileSignature className="w-4 h-4" />}>
                   <Camp eticheta="Tipul documentului" obligatoriu>
-                    <select value={form.type} onChange={e => setForm(p => ({ ...p, type: e.target.value as FoundationDocType }))}
-                      aria-label="Tipul documentului" className="camp">
+                    {/*
+                      Butoane, nu lista derulanta: sunt sase, se vad toate
+                      deodata, si se alege dintr-o apasare in loc de doua.
+                    */}
+                    <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Tipul documentului">
                       {Object.values(FoundationDocType).map(t => (
-                        <option key={t} value={t}>{FOUNDATION_DOC_RO[t]}</option>
+                        <button key={t} type="button" role="radio" aria-checked={form.type === t}
+                          onClick={() => setForm(p => ({
+                            ...p, type: t,
+                            // Fraza depinde si de tip: contractul subsecvent are alta formula.
+                            reference: frazaAtinsa ? p.reference : frazaPropusa({ ...p, type: t }),
+                          }))}
+                          className={`px-3.5 py-2 rounded-xl border-2 text-[12px] font-bold transition ${
+                            form.type === t ? 'bg-slate-900 border-slate-900 text-white' : 'bg-white border-slate-200 text-slate-600 hover:border-slate-300'
+                          }`}>
+                          {FOUNDATION_DOC_RO[t]}
+                        </button>
                       ))}
-                    </select>
+                    </div>
                   </Camp>
-                  <Camp eticheta="Compartiment de specialitate">
+
+                  {/* "Numar unic de inregistrare: 17835/31.07.2026, revizuirea 7 / data 03.08.2026" */}
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                    <Camp eticheta="Numar unic" obligatoriu>
+                      <input required value={form.number} onChange={e => setForm(p => ({ ...p, number: e.target.value }))}
+                        placeholder="ex. 17835" aria-label="Numarul unic de inregistrare" className="camp" />
+                    </Camp>
+                    {/*
+                      Data reviziei o urmeaza pe cea a documentului cat timp
+                      nimeni n-a schimbat-o: pe amandoua documentele reale sunt
+                      aceeasi zi, si o data ramasa in urma trece neobservata.
+                    */}
+                    <Camp eticheta="Data" obligatoriu>
+                      <CampData value={form.date} eticheta="Data documentului" className="camp"
+                        onChange={v => setForm(p => ({ ...p, date: v,
+                          revisionDate: dataRevizieiAtinsa ? p.revisionDate : v }))} />
+                    </Camp>
+                    <Camp eticheta="Revizuirea">
+                      <input type="number" min="0" step="1" value={form.revision}
+                        onChange={e => setForm(p => ({ ...p, revision: parseInt(e.target.value) || 0 }))}
+                        aria-label="A cata revizuire" className="camp" />
+                    </Camp>
+                    <Camp eticheta="Data reviziei">
+                      <CampData value={form.revisionDate} eticheta="Data reviziei" className="camp"
+                        onChange={v => { setDataRevizieiAtinsa(true); setForm(p => ({ ...p, revisionDate: v })); }} />
+                    </Camp>
+                  </div>
+
+                  <Camp eticheta="Compartiment de specialitate"
+                    ajutor={!idEditat && form.compartment && form.compartment === retinut('compartment') && pornit?.fel !== 'referat'
+                      ? 'Tinut minte de la documentul trecut.' : undefined}>
                     <input value={form.compartment} onChange={e => setForm(p => ({ ...p, compartment: e.target.value }))}
                       placeholder="ex. Serviciul Tehnic" className="camp" />
                   </Camp>
-                </div>
+                </Sectiune>
 
-                {/* "Numar unic de inregistrare: 17835/31.07.2026, revizuirea 7 / data 03.08.2026" */}
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-                  <Camp eticheta="Numar unic" obligatoriu>
-                    <input required value={form.number} onChange={e => setForm(p => ({ ...p, number: e.target.value }))}
-                      placeholder="ex. 17835" className="camp" />
+                {/* ── 2. obiectul ── */}
+                <Sectiune nr={2} titlu="Ce se achizitioneaza si de ce" icoana={<FileText className="w-4 h-4" />}>
+                  <Camp eticheta="Obiectul documentului (titlul)" obligatoriu>
+                    <input required value={form.subject} onChange={e => setForm(p => ({ ...p, subject: e.target.value }))}
+                      placeholder="ex. Reparatie defibrilator Corpuls Elicopter 336" className="camp" />
                   </Camp>
+
+                  <Camp eticheta="Starea de fapt si de drept (punctul 3)">
+                    <textarea value={form.description} onChange={e => setForm(p => ({ ...p, description: e.target.value }))}
+                      placeholder="Ce defectiuni are, de ce e necesara interventia, pe ce oferta sau contract se sprijina..."
+                      className="camp min-h-[110px] resize-y" />
+                  </Camp>
+
                   {/*
-                    Data reviziei o urmeaza pe cea a documentului cat timp
-                    nimeni n-a schimbat-o: pe amandoua documentele reale sunt
-                    aceeasi zi, si o data ramasa in urma trece neobservata.
+                    Punctul 2 nu e mereu titlul. Pe DF 17979 titlul e "Contract
+                    subsecvent Papapostolul", iar punctul 2 spune "Servicii de
+                    intretinere preventiva si reparatii aparatura medicala...".
+                    De cele mai multe ori insa e acelasi, asa ca sta strans.
                   */}
-                  <Camp eticheta="Data" obligatoriu>
-                    <input required type="date" value={form.date}
-                      onChange={e => setForm(p => ({ ...p, date: e.target.value,
-                        revisionDate: dataRevizieiAtinsa ? p.revisionDate : e.target.value }))}
-                      className="camp" />
-                  </Camp>
-                  <Camp eticheta="Revizuirea">
-                    <input type="number" min="0" step="1" value={form.revision}
-                      onChange={e => setForm(p => ({ ...p, revision: parseInt(e.target.value) || 0 }))}
-                      aria-label="A cata revizuire" className="camp" />
-                  </Camp>
-                  <Camp eticheta="Data reviziei">
-                    <input type="date" value={form.revisionDate}
-                      onChange={e => { setDataRevizieiAtinsa(true); setForm(p => ({ ...p, revisionDate: e.target.value })); }}
-                      className="camp" />
-                  </Camp>
-                </div>
-
-                {/* Titlul de pe prima pagina. */}
-                <Camp eticheta="Obiectul documentului (titlul)" obligatoriu>
-                  <input required value={form.subject} onChange={e => setForm(p => ({ ...p, subject: e.target.value }))}
-                    placeholder="ex. Reparatie defibrilator Corpuls Elicopter 336" className="camp" />
-                </Camp>
-
-                {/*
-                  Punctul 2 nu e mereu titlul. Pe DF 17979 titlul e "Contract
-                  subsecvent Papapostolul", iar punctul 2 spune "Servicii de
-                  intretinere preventiva si reparatii aparatura medicala...".
-                  Lasat gol, se ia titlul — ca pe DF 17835, unde sunt la fel.
-                */}
-                <Camp eticheta="2. Descrierea pe scurt / motivul revizuirii">
-                  <textarea value={form.shortDescription} onChange={e => setForm(p => ({ ...p, shortDescription: e.target.value }))}
-                    placeholder={form.subject ? `Gol, se scrie: ${form.subject}` : 'Gol, se scrie titlul de mai sus'}
-                    aria-label="Descrierea pe scurt a obiectului sau motivul revizuirii"
-                    className="camp min-h-[70px] resize-none" />
-                </Camp>
-
-                <Camp eticheta="3. Descrierea pe larg a starii de fapt si de drept">
-                  <textarea value={form.description} onChange={e => setForm(p => ({ ...p, description: e.target.value }))}
-                    placeholder="Ce defectiuni are, de ce e necesara interventia, pe ce oferta sau contract se sprijina..."
-                    className="camp min-h-[130px] resize-none" />
-                </Camp>
-
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                  <Camp eticheta="Firma ofertanta / contractanta">
-                    <input value={form.supplier}
-                      onChange={e => setForm(p => ({ ...p, supplier: e.target.value,
-                        reference: frazaAtinsa ? p.reference : frazaPropusa({ ...p, supplier: e.target.value }) }))}
-                      placeholder="ex. Deltamed" className="camp" />
-                  </Camp>
-                  <Camp eticheta="Nr. oferta / contract">
-                    <input value={form.referenceNumber}
-                      onChange={e => setForm(p => ({ ...p, referenceNumber: e.target.value,
-                        reference: frazaAtinsa ? p.reference : frazaPropusa({ ...p, referenceNumber: e.target.value }) }))}
-                      placeholder="ex. 17834/31.07.2026" className="camp" />
-                  </Camp>
-                  <Camp eticheta="Nr. acord-cadru">
-                    <input value={form.frameworkContract}
-                      onChange={e => setForm(p => ({ ...p, frameworkContract: e.target.value,
-                        reference: frazaAtinsa ? p.reference : frazaPropusa({ ...p, frameworkContract: e.target.value }) }))}
-                      placeholder="ex. 3467/09.02.2024" className="camp" />
-                  </Camp>
-                </div>
-
-                {/*
-                  Fraza se propune din campurile de mai sus, dar ramane a lor:
-                  pe cele doua documente reale nu seamana una cu alta.
-                */}
-                <Camp eticheta="Fraza cu oferta / contractul, asa cum apare in document">
-                  <textarea value={form.reference}
-                    onChange={e => { setFrazaAtinsa(true); setForm(p => ({ ...p, reference: e.target.value })); }}
-                    placeholder="Se completeaza singura din firma si numerele de mai sus. Se poate rescrie."
-                    aria-label="Fraza cu oferta sau contractul"
-                    className="camp min-h-[80px] resize-none" />
-                </Camp>
-
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                  <Camp eticheta="Articol bugetar">
-                    <input value={form.budgetArticle} onChange={e => setForm(p => ({ ...p, budgetArticle: e.target.value }))}
-                      placeholder="ex. 200109" className="camp" />
-                  </Camp>
-                  <Camp eticheta="Cod SSI">
-                    <input value={form.ssiCode} onChange={e => setForm(p => ({ ...p, ssiCode: e.target.value }))}
-                      placeholder="ex. 02F660601200109" className="camp" />
-                  </Camp>
-                  <Camp eticheta="Program">
-                    <input value={form.program} onChange={e => setForm(p => ({ ...p, program: e.target.value }))}
-                      placeholder="ex. 0000000000" className="camp" />
-                  </Camp>
-                </div>
-
-                {/*
-                  Valoarea, exact ca in tabelul din formular: coloana 5 e cat
-                  era la revizia precedenta, 6 e influenta, iar 7 = 5 + 6 se
-                  calculeaza — nu se tasteaza si nu se poate gresi.
-                */}
-                <div className="p-5 bg-slate-50 border-2 border-slate-100 rounded-2xl space-y-4">
-                  <div className="flex items-center justify-between gap-3">
-                    <p className="text-[11px] font-bold text-slate-600 uppercase tracking-wide">Valoarea angajamentelor legale</p>
-                    <select value={form.currency} onChange={e => setForm(p => ({ ...p, currency: e.target.value }))}
-                      aria-label="Moneda" className="camp bg-white" style={{ width: '6.5rem' }}>
-                      <option>RON</option><option>EUR</option><option>USD</option>
-                    </select>
-                  </div>
-                  {/*
-                    Coloana 1 nu e tipul documentului. Pe DF 17979 scrie
-                    "Contract subsecvent", dar pe DF 17835 scrie obiectul —
-                    "Reparație defibrilator Corpuls Elicopter 336". Gol, se ia
-                    tipul, fiindca asa e mai des.
-                  */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <Camp eticheta="Element de fundamentare (coloana 1)">
-                      <input value={form.element} onChange={e => setForm(p => ({ ...p, element: e.target.value }))}
-                        placeholder={`Gol, se scrie: ${FOUNDATION_DOC_RO[form.type]}`}
-                        aria-label="Elementul de fundamentare din coloana 1" className="camp bg-white" />
+                  {deschise.has('scurta') || form.shortDescription ? (
+                    <Camp eticheta="Descrierea pe scurt / motivul revizuirii (punctul 2)" ajutor="Lasat gol, pe document se scrie titlul.">
+                      <textarea value={form.shortDescription} onChange={e => setForm(p => ({ ...p, shortDescription: e.target.value }))}
+                        placeholder={form.subject ? `Gol, se scrie: ${form.subject}` : 'Gol, se scrie titlul de mai sus'}
+                        aria-label="Descrierea pe scurt a obiectului sau motivul revizuirii"
+                        className="camp min-h-[64px] resize-y" />
                     </Camp>
-                    <Camp eticheta="Parametrii de fundamentare">
-                      <input value={form.parameters} onChange={e => setForm(p => ({ ...p, parameters: e.target.value }))}
-                        placeholder="ex. 1x 3.226,67" className="camp bg-white" />
+                  ) : (
+                    <button type="button" onClick={() => comuta('scurta')}
+                      className="text-[12px] font-bold text-blue-700 hover:text-blue-900 ml-1">
+                      + Punctul 2 (descrierea pe scurt) e altul decat titlul
+                    </button>
+                  )}
+                </Sectiune>
+
+                {/* ── 3. firma si temeiul ── */}
+                <Sectiune nr={3} titlu="Firma si oferta sau contractul" icoana={<Building2 className="w-4 h-4" />}>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <Camp eticheta="Firma ofertanta / contractanta">
+                      <input value={form.supplier}
+                        onChange={e => setForm(p => ({ ...p, supplier: e.target.value,
+                          reference: frazaAtinsa ? p.reference : frazaPropusa({ ...p, supplier: e.target.value }) }))}
+                        placeholder="ex. Deltamed" className="camp" />
+                    </Camp>
+                    <Camp eticheta="Nr. oferta / contract">
+                      <input value={form.referenceNumber}
+                        onChange={e => setForm(p => ({ ...p, referenceNumber: e.target.value,
+                          reference: frazaAtinsa ? p.reference : frazaPropusa({ ...p, referenceNumber: e.target.value }) }))}
+                        placeholder="ex. 17834/31.07.2026" className="camp" />
                     </Camp>
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                    <Camp eticheta="Revizia precedenta">
-                      <input type="number" step="0.01" value={form.previousValue || ''}
-                        onChange={e => setForm(p => ({ ...p, previousValue: parseFloat(e.target.value) || 0 }))}
-                        placeholder="0.00" className="camp bg-white" />
+
+                  {cuAcord ? (
+                    <Camp eticheta="Nr. acord-cadru">
+                      <input value={form.frameworkContract}
+                        onChange={e => setForm(p => ({ ...p, frameworkContract: e.target.value,
+                          reference: frazaAtinsa ? p.reference : frazaPropusa({ ...p, frameworkContract: e.target.value }) }))}
+                        placeholder="ex. 3467/09.02.2024" className="camp" />
                     </Camp>
-                    <Camp eticheta="Influente +/−">
-                      <input type="number" step="0.01" value={form.influence || ''}
-                        onChange={e => setForm(p => ({ ...p, influence: parseFloat(e.target.value) || 0 }))}
-                        placeholder="0.00" className="camp bg-white" />
+                  ) : (
+                    <button type="button" onClick={() => comuta('acord')}
+                      className="text-[12px] font-bold text-blue-700 hover:text-blue-900 ml-1">
+                      + Se sprijina pe un acord-cadru
+                    </button>
+                  )}
+
+                  {/*
+                    Fraza se arata asa cum iese pe hartie. Pana acum era o
+                    caseta de text care se rescria singura, si nu se vedea care
+                    parte e propusa si care scrisa de om; acum se vede ce va
+                    scrie, si se rescrie numai cand cineva vrea altceva.
+                  */}
+                  {frazaAtinsa || deschise.has('fraza') ? (
+                    <Camp eticheta="Fraza din document, despre oferta sau contract">
+                      <textarea value={form.reference}
+                        onChange={e => { setFrazaAtinsa(true); setForm(p => ({ ...p, reference: e.target.value })); }}
+                        placeholder="Scrie fraza asa cum trebuie sa apara pe document."
+                        aria-label="Fraza cu oferta sau contractul"
+                        className="camp min-h-[72px] resize-y" />
+                      <button type="button"
+                        onClick={() => { setFrazaAtinsa(false); comuta('fraza'); setForm(p => ({ ...p, reference: frazaPropusa(p) })); }}
+                        className="text-[11px] font-bold text-slate-500 hover:text-slate-800 ml-1">
+                        Refa fraza din firma si numere
+                      </button>
+                    </Camp>
+                  ) : (
+                    <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200">
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <p className="text-[10px] font-black uppercase tracking-wide text-slate-500">Pe document va scrie</p>
+                          <p className={`text-[13px] font-semibold mt-1 leading-snug ${frazaAcum ? 'text-slate-800' : 'text-slate-400 italic'}`}>
+                            {frazaAcum || 'Se compune singura din firma si numarul de mai sus.'}
+                          </p>
+                        </div>
+                        <button type="button" onClick={() => { comuta('fraza'); setForm(p => ({ ...p, reference: p.reference || frazaPropusa(p) })); }}
+                          className="px-3 py-1.5 bg-white border border-slate-200 text-slate-700 rounded-lg text-[10px] font-black uppercase tracking-wide hover:border-slate-400 transition shrink-0">
+                          Scrie altfel
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </Sectiune>
+
+                {/* ── 4. valoarea ── */}
+                {/*
+                  Valoarea, exact ca in tabelul din formular: coloana 5 e cat era
+                  la revizia precedenta, 6 e influenta, iar 7 = 5 + 6 se
+                  calculeaza — nu se tasteaza si nu se poate gresi. Influenta sta
+                  prima: e singura suma care se scrie la aproape fiecare document.
+                */}
+                <Sectiune nr={4} titlu="Valoarea" icoana={<Wallet className="w-4 h-4" />}>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <Camp eticheta="Influente +/− (suma de acum)" ajutor="Negativ pentru o diminuare.">
+                      <CampBani valoare={form.influence} moneda={form.currency} mare
+                        eticheta="Influenta, suma cu care se schimba valoarea"
+                        onChange={n => setForm(p => ({ ...p, influence: n }))} />
+                    </Camp>
+                    {/*
+                      Ce contin sumele. Referatul estimeaza fara TVA, fundamentarea
+                      angajeaza banii care ies din buget, adica cu TVA. Apasarea
+                      socoteste, nu doar bifeaza; a doua apasare face drumul invers.
+                    */}
+                    <div className="space-y-1.5">
+                      <label className="text-[11px] font-bold text-slate-500 uppercase tracking-wide ml-1">TVA</label>
+                      <button type="button" onClick={puneTva}
+                        aria-pressed={!!form.vatRate}
+                        className={`w-full flex items-center gap-3 px-4 py-3 rounded-2xl border-2 text-left transition ${
+                          form.vatRate
+                            ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                            : 'bg-white border-slate-200 text-slate-600 hover:border-slate-300'
+                        }`}>
+                        <span className={`w-5 h-5 rounded-md border-2 shrink-0 flex items-center justify-center ${
+                          form.vatRate ? 'bg-emerald-600 border-emerald-600 text-white' : 'border-slate-300'
+                        }`}>
+                          {!!form.vatRate && <CheckCircle className="w-3.5 h-3.5" />}
+                        </span>
+                        <span className="min-w-0">
+                          <span className="block text-[13px] font-black">
+                            {form.vatRate ? `Include TVA ${form.vatRate}%` : `Fara TVA — apasa ca sa adaugi ${COTA_TVA}%`}
+                          </span>
+                          <span className="block text-[11px] font-semibold text-slate-500 mt-0.5 truncate">
+                            {form.vatRate
+                              ? `Fara TVA ar fi ${fmt(faraTva(form.influence || 0, form.vatRate))} ${form.currency}`
+                              : `Cu TVA ar fi ${fmt(cuTva(form.influence || 0))} ${form.currency}`}
+                          </span>
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+                    <Camp eticheta="Valoarea la revizia precedenta" ajutor="Zero la un document nou; la revizii, totalul de data trecuta.">
+                      <CampBani valoare={form.previousValue} moneda={form.currency}
+                        eticheta="Valoarea la revizia precedenta"
+                        onChange={n => setForm(p => ({ ...p, previousValue: n }))} />
                     </Camp>
                     <div className="space-y-1.5">
-                      <label className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">Valoare actualizata</label>
-                      <div className="px-4 py-3.5 bg-slate-900 text-white rounded-2xl text-[15px] font-black tabular-nums">
-                        {fmt(bani((form.previousValue || 0) + (form.influence || 0)))}
+                      <label className="text-[11px] font-bold text-slate-500 uppercase tracking-wide ml-1">Valoare actualizata (5 + 6)</label>
+                      <div className="px-4 py-3.5 bg-slate-900 text-white rounded-2xl flex items-baseline justify-between gap-3">
+                        <span className="text-[19px] font-black tabular-nums">{fmt(actualizata)}</span>
+                        <span className="text-[11px] font-black text-white/60">{form.currency}</span>
                       </div>
                     </div>
                   </div>
+
+                  {deschise.has('detaliiValoare') ? (
+                    <div className="pt-1 space-y-3">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        {/*
+                          Coloana 1 nu e tipul documentului. Pe DF 17979 scrie
+                          "Contract subsecvent", dar pe DF 17835 scrie obiectul.
+                          Gol, se ia tipul, fiindca asa e mai des.
+                        */}
+                        <Camp eticheta="Element de fundamentare (coloana 1)">
+                          <input value={form.element} onChange={e => setForm(p => ({ ...p, element: e.target.value }))}
+                            placeholder={`Gol, se scrie: ${FOUNDATION_DOC_RO[form.type]}`}
+                            aria-label="Elementul de fundamentare din coloana 1" className="camp" />
+                        </Camp>
+                        <Camp eticheta="Parametrii de fundamentare">
+                          <input value={form.parameters} onChange={e => setForm(p => ({ ...p, parameters: e.target.value }))}
+                            placeholder="ex. 1x 3.226,67" className="camp" />
+                        </Camp>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-[1fr_8rem] gap-3">
+                        {/* Randul de bifat de sub tabel. */}
+                        <Camp eticheta="Ramane in suma de ___ (randul de sub tabel)">
+                          <CampBani valoare={form.remainingAmount} moneda={form.currency}
+                            placeholder="Gol, randul ramane cu puncte"
+                            eticheta="Suma de pe randul ramane in suma de"
+                            onChange={n => setForm(p => ({ ...p, remainingAmount: n }))} />
+                        </Camp>
+                        <Camp eticheta="Moneda">
+                          <select value={form.currency} onChange={e => setForm(p => ({ ...p, currency: e.target.value }))}
+                            aria-label="Moneda" className="camp">
+                            <option>RON</option><option>EUR</option><option>USD</option>
+                          </select>
+                        </Camp>
+                      </div>
+                    </div>
+                  ) : (
+                    <button type="button" onClick={() => comuta('detaliiValoare')}
+                      className="text-[12px] font-bold text-blue-700 hover:text-blue-900 ml-1">
+                      + Elementul si parametrii din tabel, suma ramasa, moneda
+                    </button>
+                  )}
+                </Sectiune>
+
+                {/* ── 5. incadrarea bugetara ── */}
+                <Sectiune nr={5} titlu="Incadrare bugetara" icoana={<Landmark className="w-4 h-4" />}
+                  deschisa={deschise.has('buget')} onComuta={() => comuta('buget')}
+                  rezumat={[
+                    form.budgetArticle ? `art. ${form.budgetArticle}` : 'fara articol',
+                    form.ssiCode && `SSI ${form.ssiCode}`,
+                    form.program && `program ${form.program}`,
+                  ].filter(Boolean).join(' · ')}>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <Camp eticheta="Articol bugetar">
+                      <input value={form.budgetArticle} onChange={e => setForm(p => ({ ...p, budgetArticle: e.target.value }))}
+                        placeholder="ex. 200109" className="camp" />
+                    </Camp>
+                    <Camp eticheta="Cod SSI">
+                      <input value={form.ssiCode} onChange={e => setForm(p => ({ ...p, ssiCode: e.target.value }))}
+                        placeholder="ex. 02F660601200109" className="camp" />
+                    </Camp>
+                    <Camp eticheta="Program">
+                      <input value={form.program} onChange={e => setForm(p => ({ ...p, program: e.target.value }))}
+                        placeholder="ex. 0000000000" className="camp" />
+                    </Camp>
+                  </div>
+                  <p className="text-[11px] font-semibold text-slate-400 ml-1">
+                    Codul SSI si programul se tin minte de la un document la altul.
+                  </p>
+                </Sectiune>
+
+                {/* ── 6. legaturile ── */}
+                <Sectiune nr={6} titlu="Referatul si aparatele" icoana={<Link2 className="w-4 h-4" />}>
                   {/*
-                    Ce contin sumele. Referatul estimeaza fara TVA, fundamentarea
-                    angajeaza banii care ies din buget, adica cu TVA — iar cine
-                    citeste hartia peste un an nu mai are de unde sti care e care
-                    daca nu scrie pe ea.
-
-                    Apasarea socoteste, nu doar bifeaza: pune TVA-ul peste
-                    influenta, si a doua apasare il scoate la loc.
+                    Referatul se alege cu cautare, nu dintr-o lista derulanta cu
+                    toate referatele spitalului. Si se poate cere completarea din
+                    el, nu doar legatura.
                   */}
-                  <button type="button" onClick={puneTva}
-                    aria-pressed={!!form.vatRate}
-                    className={`w-full flex items-center gap-3 px-4 py-3 rounded-2xl border-2 text-left transition ${
-                      form.vatRate
-                        ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-                        : 'bg-white border-slate-100 text-slate-600 hover:border-slate-200'
-                    }`}>
-                    <span className={`w-5 h-5 rounded-md border-2 shrink-0 flex items-center justify-center ${
-                      form.vatRate ? 'bg-emerald-600 border-emerald-600 text-white' : 'border-slate-300'
-                    }`}>
-                      {!!form.vatRate && <CheckCircle className="w-3.5 h-3.5" />}
-                    </span>
-                    <span className="min-w-0">
-                      <span className="block text-[13px] font-black">
-                        Valorile includ TVA {form.vatRate || COTA_TVA}%
-                      </span>
-                      <span className="block text-[11px] font-semibold text-slate-500 mt-0.5">
-                        {form.vatRate
-                          ? `Se scrie pe document. Fara TVA ar fi ${fmt(faraTva(form.influence || 0, form.vatRate))} lei.`
-                          : `Apasa si se adauga peste influenta: ${fmt(cuTva(form.influence || 0))} lei.`}
-                      </span>
-                    </span>
-                  </button>
+                  <div className={`flex flex-col sm:flex-row sm:items-center gap-3 p-3.5 rounded-2xl border-2 ${
+                    refAles ? 'bg-indigo-50 border-indigo-100' : 'bg-slate-50 border-slate-100'
+                  }`}>
+                    <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                      {refAles ? <Link2 className="w-4 h-4 text-indigo-600 shrink-0 mt-0.5" /> : <Unlink className="w-4 h-4 text-slate-400 shrink-0 mt-0.5" />}
+                      <div className="min-w-0">
+                        <p className={`text-[13px] font-black ${refAles ? 'text-indigo-950' : 'text-slate-600'}`}>
+                          {refAles ? `Referatul ${refAles.number || 'fara numar'}` : 'Nelegat de niciun referat'}
+                        </p>
+                        <p className="text-[11px] font-semibold text-slate-500 mt-0.5 truncate">
+                          {refAles ? refAles.subject : 'Alocarile lunare pe contract n-au de obicei referat.'}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      {refAles && (
+                        <button type="button" onClick={() => aplicaReferat(refAles)}
+                          title="Completeaza campurile goale din referat"
+                          className="px-3 py-2 bg-white border border-indigo-200 text-indigo-700 rounded-xl text-[11px] font-bold hover:bg-indigo-100 transition">
+                          Completeaza din el
+                        </button>
+                      )}
+                      <button type="button" onClick={() => setAlegReferat('leaga')}
+                        className="px-3 py-2 bg-white border border-slate-200 text-slate-700 rounded-xl text-[11px] font-bold hover:border-slate-400 transition">
+                        {refAles ? 'Schimba' : 'Alege referatul'}
+                      </button>
+                    </div>
+                  </div>
 
-                  {/* Randul de bifat de sub tabel, completat pe amandoua documentele reale. */}
-                  <Camp eticheta="Ramane in suma de ___ lei (randul de sub tabel)">
-                    <input type="number" step="0.01" value={form.remainingAmount || ''}
-                      onChange={e => setForm(p => ({ ...p, remainingAmount: parseFloat(e.target.value) || 0 }))}
-                      placeholder="Gol, randul ramane cu puncte"
-                      aria-label="Suma de pe randul ramane in suma de" className="camp bg-white" />
-                  </Camp>
-                </div>
+                  {/*
+                    Aparatele la care se refera documentul. Nu toate documentele
+                    pornesc de la un referat — alocarile lunare n-au niciunul —
+                    si atunci aparatul n-avea cum sa ajunga la hartia lui. Se
+                    vad cele alese; lista intreaga se deschide doar la nevoie.
+                  */}
+                  {devices.length > 0 && (
+                    <div className="space-y-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wide ml-1 mr-1">
+                          Aparate{aparateAlese.length > 0 && <span className="text-blue-600"> · {aparateAlese.length}</span>}
+                        </span>
+                        {aparateAlese.map(d => (
+                          <span key={d.id} className="inline-flex items-center gap-1.5 pl-3 pr-1.5 py-1 bg-blue-50 border border-blue-100 rounded-lg text-[12px] font-bold text-blue-900 max-w-full">
+                            <Box className="w-3 h-3 shrink-0" />
+                            <span className="truncate">{d.name}</span>
+                            <button type="button" onClick={() => setDispozitive(p => p.filter(x => x !== d.id))}
+                              aria-label={`Scoate ${d.name}`} className="p-0.5 rounded hover:bg-blue-100 shrink-0">
+                              <X className="w-3 h-3" />
+                            </button>
+                          </span>
+                        ))}
+                        <button type="button" onClick={() => comuta('aparate')}
+                          className="px-3 py-1 rounded-lg border border-dashed border-slate-300 text-[12px] font-bold text-slate-600 hover:border-blue-400 hover:text-blue-700 transition">
+                          {deschise.has('aparate') ? 'Gata' : aparateAlese.length ? '+ Inca un aparat' : '+ Alege aparatele'}
+                        </button>
+                      </div>
+                      {deschise.has('aparate') && (
+                        <>
+                          <div className="relative">
+                            <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500" />
+                            <input value={cautaDispozitiv} onChange={e => setCautaDispozitiv(e.target.value)}
+                              placeholder="Cauta dupa nume, serie, numar de inventar sau sectie..."
+                              aria-label="Cauta aparate" className="camp" style={{ paddingLeft: '2.75rem' }} autoFocus />
+                          </div>
+                          <div className="max-h-52 overflow-y-auto custom-scrollbar border-2 border-slate-100 rounded-2xl divide-y divide-slate-50">
+                            {dispozitiveFiltrate.length === 0 ? (
+                              <p className="px-4 py-3 text-[12px] font-semibold text-slate-500">
+                                {cautaDispozitiv ? 'Niciun aparat nu se potriveste.' : 'Nu e niciun aparat in evidenta.'}
+                              </p>
+                            ) : dispozitiveFiltrate.map(d => {
+                              const ales = dispozitive.includes(d.id);
+                              return (
+                                <button key={d.id} type="button"
+                                  onClick={() => setDispozitive(p => ales ? p.filter(x => x !== d.id) : [...p, d.id])}
+                                  className={`w-full flex items-center gap-3 px-4 py-3 text-left transition ${ales ? 'bg-blue-50' : 'hover:bg-slate-50'}`}>
+                                  <CheckCircle className={`w-4 h-4 shrink-0 ${ales ? 'text-blue-600' : 'text-slate-200'}`} />
+                                  <span className="flex-1 min-w-0 truncate text-[13px] font-bold text-slate-800">{d.name}</span>
+                                  <span className="text-[11px] font-mono font-bold text-slate-500 shrink-0">
+                                    {d.inventoryNumber || d.serialNumber}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  )}
+                </Sectiune>
 
                 {/*
                   Contractele cer cate un document pe luna. Bifat aici, tab-ul
@@ -1209,7 +1593,7 @@ const FoundationDocManager: React.FC<Props> = ({
                   cel de acum, in loc sa fie tastat de la zero de doisprezece
                   ori pe an.
                 */}
-                <div className={`p-5 rounded-2xl border-2 transition ${form.recurring ? 'bg-amber-50 border-amber-200' : 'bg-slate-50 border-slate-100'}`}>
+                <div className={`p-4 sm:p-5 rounded-2xl border-2 transition ${form.recurring ? 'bg-amber-50 border-amber-200' : 'bg-slate-50 border-slate-100'}`}>
                   <label className="flex items-start gap-3 cursor-pointer">
                     <input type="checkbox" checked={form.recurring}
                       onChange={e => setForm(p => ({ ...p, recurring: e.target.checked }))}
@@ -1224,7 +1608,7 @@ const FoundationDocManager: React.FC<Props> = ({
                     </div>
                   </label>
                   {form.recurring && (
-                    <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div className="mt-4 grid grid-cols-1 sm:grid-cols-3 gap-3">
                       <Camp eticheta="Luna acoperita">
                         <input type="month" value={form.periodMonth}
                           onChange={e => setForm(p => ({ ...p, periodMonth: e.target.value }))}
@@ -1232,13 +1616,13 @@ const FoundationDocManager: React.FC<Props> = ({
                       </Camp>
                       {/* Plafonul din care trag alocarile lunare. */}
                       <Camp eticheta="Valoarea acordului-cadru">
-                        <input type="number" step="0.01" value={form.frameworkTotal || ''}
-                          onChange={e => setForm(p => ({ ...p, frameworkTotal: parseFloat(e.target.value) || 0 }))}
-                          placeholder="Gol, nu se urmareste epuizarea"
-                          aria-label="Valoarea totala a acordului-cadru" className="camp bg-white" />
+                        <CampBani valoare={form.frameworkTotal} moneda={form.currency} alb
+                          placeholder="Gol, nu se urmareste"
+                          eticheta="Valoarea totala a acordului-cadru"
+                          onChange={n => setForm(p => ({ ...p, frameworkTotal: n }))} />
                       </Camp>
                       <div className="space-y-1.5">
-                        <label className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">Seria</label>
+                        <label className="text-[11px] font-bold text-slate-500 uppercase tracking-wide ml-1">Seria</label>
                         <div className="px-4 py-3.5 bg-white border-2 border-slate-100 rounded-2xl text-[13px] font-bold text-slate-600 truncate">
                           {form.seriesId
                             ? `Luna ${docs.filter(d => (d.seriesId || d.id) === form.seriesId).length + (idEditat ? 0 : 1)} a acestui contract`
@@ -1249,61 +1633,86 @@ const FoundationDocManager: React.FC<Props> = ({
                   )}
                 </div>
 
-                <Camp eticheta="Observatii">
+                <Camp eticheta="Observatii (nu apar pe document)">
                   <textarea value={form.notes} onChange={e => setForm(p => ({ ...p, notes: e.target.value }))}
                     placeholder="ex. a treia oferta din studiul de piata"
-                    className="camp min-h-[80px] resize-none" />
+                    className="camp min-h-[64px] resize-y" />
                 </Camp>
 
-                <div {...tragere.proprietati}
-                  className={`p-5 rounded-2xl flex flex-wrap items-center justify-between gap-3 transition-colors ${
- tragere.peDeasupra ? 'bg-blue-600 text-white ring-4 ring-blue-300' : 'bg-slate-900 text-white'
-                  }`}>
-                  <div className="flex items-center gap-3 min-w-0">
-                    <div className="p-2.5 bg-blue-600 rounded-xl shrink-0">
-                      {citesc ? <Loader2 className="w-5 h-5 animate-spin" /> : <Paperclip className="w-5 h-5" />}
-                    </div>
-                    <div className="min-w-0">
-                      <p className="text-xs font-black uppercase tracking-wide">Documentul</p>
-                      <p className="text-[11px] text-white/50 font-bold mt-0.5 truncate">
-                        {citesc || form.fileName || (tragere.peDeasupra
-                          ? 'Da-i drumul aici'
-                          : 'Trage documentul, Word sau PDF, si isi ia singur datele')}
-                      </p>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    {/* Dupa ce documentul si-a dat datele, se vede pe loc — asa
-                        se verifica ce a intrat in campuri fara sa fie scos pe
-                        disc si deschis cu alta aplicatie. */}
-                    {(form.fileUrl || form.filePath) && (
-                      <button type="button"
-                        onClick={() => setVad(documentulFundamentarii({ ...form, number: form.number || 'nou' }))}
-                        className="px-5 py-3 bg-white/10 text-white rounded-xl text-[11px] font-bold hover:bg-white/20 transition flex items-center gap-2">
-                        <Eye className="w-4 h-4" /> Vezi
-                      </button>
-                    )}
-                    <label className="px-5 py-3 bg-white text-slate-900 rounded-xl text-[11px] font-bold hover:bg-blue-50 transition flex items-center gap-2 cursor-pointer">
-                      <Upload className="w-4 h-4" /> Incarca
-                      <input type="file" accept="application/pdf,image/*,.docx" onChange={ataseaza} className="hidden" />
-                    </label>
-                  </div>
-                </div>
+                {/* Documentul atasat. La inceput statea in alegerea drumului; dupa, sta aici. */}
+                {!alegePornirea && zonaDocument}
               </div>
 
-              <div className="px-6 sm:px-8 py-4 sm:py-5 border-t border-slate-100 flex flex-col-reverse sm:flex-row sm:justify-end gap-3 bg-white shrink-0">
-                <button type="button" onClick={() => setEditez(false)}
-                  className="w-full sm:w-auto px-8 py-4 text-slate-600 font-bold text-[13px] tracking-normal hover:bg-slate-50 rounded-2xl transition">Anuleaza</button>
-                <button type="submit" disabled={seSalveaza}
-                  className="w-full sm:w-auto px-10 py-4 bg-blue-600 text-white rounded-2xl font-bold text-[13px] tracking-normal shadow-xl shadow-blue-600/20 hover:bg-blue-700 transition active:scale-95 flex items-center justify-center gap-2 disabled:opacity-60 whitespace-nowrap">
-                  {seSalveaza && <Loader2 className="w-4 h-4 animate-spin" />}
-                  {idEditat ? 'Salveaza modificarile' : 'Inregistreaza documentul'}
-                </button>
+              {/*
+                Subsolul spune suma, nu doar butoanele: e lucrul care se verifica
+                ultimul inainte de salvare, si pana acum trebuia derulat inapoi
+                pana la tabel ca sa fie vazut.
+              */}
+              <div className="px-4 sm:px-7 py-3.5 sm:py-4 border-t border-slate-100 bg-white shrink-0 flex flex-col sm:flex-row sm:items-center gap-3">
+                <div className="flex sm:flex-col items-baseline sm:items-start justify-between sm:justify-center gap-x-2 sm:mr-auto min-w-0">
+                  <span className="text-[10px] font-black uppercase tracking-wide text-slate-500">
+                    Valoare actualizata{!!form.vatRate && <span className="text-emerald-700"> · cu TVA</span>}
+                  </span>
+                  <span className="text-[16px] font-black text-slate-900 tabular-nums whitespace-nowrap">
+                    {fmt(actualizata)} <span className="text-[11px] text-slate-500">{form.currency}</span>
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 sm:flex gap-2">
+                  <button type="button" onClick={cereInchidere}
+                    className="px-5 py-3.5 text-slate-600 font-bold text-[13px] hover:bg-slate-50 rounded-2xl transition sm:order-1">
+                    Anuleaza
+                  </button>
+                  <button type="submit" data-word="da" disabled={seSalveaza}
+                    title="Salveaza si scoate documentul in Word, gata de tiparit"
+                    className="px-5 py-3.5 bg-white border-2 border-blue-200 text-blue-700 rounded-2xl font-bold text-[13px] hover:bg-blue-50 transition flex items-center justify-center gap-2 disabled:opacity-60 whitespace-nowrap sm:order-2">
+                    <FileDown className="w-4 h-4" /> <span className="sm:hidden">+ Word</span><span className="hidden sm:inline">Salveaza si Word</span>
+                  </button>
+                  <button type="submit" disabled={seSalveaza}
+                    className="col-span-2 sm:col-span-1 px-7 py-3.5 bg-blue-600 text-white rounded-2xl font-bold text-[13px] shadow-xl shadow-blue-600/20 hover:bg-blue-700 transition active:scale-95 flex items-center justify-center gap-2 disabled:opacity-60 whitespace-nowrap sm:order-3">
+                    {seSalveaza && <Loader2 className="w-4 h-4 animate-spin" />}
+                    {idEditat ? 'Salveaza modificarile' : 'Inregistreaza documentul'}
+                  </button>
+                </div>
               </div>
             </form>
           </div>
+
+          {alegReferat && (
+            <AlegeReferat
+              referate={referate}
+              valoare={form.referatId}
+              titlu={alegReferat === 'porneste' ? 'Din ce referat pornesti?' : 'Leaga de un referat'}
+              numeDocument={alegReferat === 'porneste'
+                ? 'Obiectul, justificarea, firma si suma se completeaza din el.'
+                : [form.number, form.subject].filter(Boolean).join(' · ')}
+              faraDezlegare={alegReferat === 'porneste'}
+              onAlege={id => {
+                const r = referateDupaId.get(id);
+                if (alegReferat === 'porneste' && r) {
+                  aplicaReferat(r, false);
+                  setPornit({ fel: 'referat', eticheta: [r.number, r.subject].filter(Boolean).join(' · ') });
+                } else {
+                  setForm(p => ({ ...p, referatId: id }));
+                }
+                setAlegReferat(null);
+              }}
+              onInchide={() => setAlegReferat(null)}
+            />
+          )}
+
+          <ConfirmDialog
+            open={intrebInchidere}
+            tone="neutral"
+            title="Renunti la ce ai scris?"
+            body="Documentul nu a fost salvat. Daca inchizi acum, ce ai completat se pierde."
+            confirmLabel="Renunta la document"
+            cancelLabel="Inapoi la formular"
+            onCancel={() => setIntrebInchidere(false)}
+            onConfirm={() => { setIntrebInchidere(false); setEditez(false); }}
+          />
         </Portal>
-      )}
+        );
+      })()}
 
       <ConfirmDialog
         open={!!deSters}
@@ -1348,13 +1757,97 @@ const FoundationDocManager: React.FC<Props> = ({
   );
 };
 
-const Camp = ({ eticheta, obligatoriu, children }: { eticheta: string; obligatoriu?: boolean; children: React.ReactNode }) => (
+const Camp = ({ eticheta, obligatoriu, ajutor, children }: {
+  eticheta: string; obligatoriu?: boolean; ajutor?: string; children: React.ReactNode;
+}) => (
   <div className="space-y-1.5">
     <label className="text-[11px] font-bold text-slate-500 uppercase tracking-wide ml-1">
       {eticheta}{obligatoriu && <span className="text-red-500 ml-0.5">*</span>}
     </label>
     {children}
+    {ajutor && <p className="text-[11px] font-semibold text-slate-400 ml-1 leading-snug">{ajutor}</p>}
   </div>
+);
+
+const CampBani: React.FC<{
+  valoare: number;
+  onChange: (n: number) => void;
+  moneda?: string;
+  placeholder?: string;
+  eticheta: string;
+  mare?: boolean;
+  alb?: boolean;
+}> = ({ valoare, onChange, moneda = 'RON', placeholder = '0,00', eticheta, mare, alb }) => {
+  /* Cat timp se scrie, textul e al omului; la iesire se aseaza frumos. */
+  const [text, setText] = useState(valoare ? fmt(valoare) : '');
+  const [scriu, setScriu] = useState(false);
+  useEffect(() => { if (!scriu) setText(valoare ? fmt(valoare) : ''); }, [valoare, scriu]);
+
+  return (
+    <div className="relative">
+      <input
+        inputMode="decimal"
+        value={text}
+        aria-label={eticheta}
+        placeholder={placeholder}
+        onFocus={() => setScriu(true)}
+        onChange={e => { setText(e.target.value); onChange(citesteBani(e.target.value)); }}
+        onBlur={() => { setScriu(false); setText(valoare ? fmt(valoare) : ''); }}
+        className={`camp tabular-nums ${alb ? 'bg-white' : ''} ${mare ? '!text-[17px] !font-black' : ''}`}
+        style={{ paddingRight: '3.5rem' }}
+      />
+      <span className="absolute right-4 top-1/2 -translate-y-1/2 text-[11px] font-black text-slate-400 pointer-events-none">
+        {moneda}
+      </span>
+    </div>
+  );
+};
+
+/**
+ * O parte a formularului, cu numar si titlu.
+ *
+ * Cele care se completeaza de fiecare data stau deschise. Cele care se tin
+ * minte de la un document la altul — codul SSI, programul — sau care se
+ * folosesc rar se strang intr-un rand care spune ce scrie in ele: se vede ca
+ * sunt completate, fara sa ocupe cat cele care chiar cer atentie.
+ */
+const Sectiune: React.FC<{
+  nr: number;
+  titlu: string;
+  icoana: React.ReactNode;
+  /** Ce scrie in ea, cand e stransa. */
+  rezumat?: React.ReactNode;
+  /** Fara asta, sectiunea sta mereu deschisa. */
+  deschisa?: boolean;
+  onComuta?: () => void;
+  children: React.ReactNode;
+}> = ({ nr, titlu, icoana, rezumat, deschisa = true, onComuta, children }) => (
+  <section className="border-2 border-slate-100 rounded-2xl overflow-hidden">
+    <button type="button" onClick={onComuta} disabled={!onComuta}
+      aria-expanded={onComuta ? deschisa : undefined}
+      className={`w-full flex items-center gap-3 px-4 sm:px-5 py-3.5 text-left bg-slate-50/70 ${
+        onComuta ? 'hover:bg-slate-100/70 cursor-pointer' : 'cursor-default'
+      } ${deschisa ? 'border-b-2 border-slate-100' : ''}`}>
+      <span className="w-7 h-7 rounded-lg bg-white border border-slate-200 text-slate-600 flex items-center justify-center shrink-0">
+        {icoana}
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block text-[13px] font-black text-slate-900">
+          <span className="text-slate-400 mr-1.5">{nr}.</span>{titlu}
+        </span>
+        {!deschisa && rezumat && (
+          <span className="block text-[11px] font-semibold text-slate-500 mt-0.5 truncate">{rezumat}</span>
+        )}
+      </span>
+      {onComuta && (
+        <span className="flex items-center gap-1.5 text-[10px] font-black uppercase tracking-wide text-slate-500 shrink-0">
+          {deschisa ? 'Strange' : 'Schimba'}
+          <ChevronDown className={`w-4 h-4 transition-transform ${deschisa ? 'rotate-180' : ''}`} />
+        </span>
+      )}
+    </button>
+    {deschisa && <div className="p-4 sm:p-5 space-y-4">{children}</div>}
+  </section>
 );
 
 export default React.memo(FoundationDocManager);

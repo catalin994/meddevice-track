@@ -30,12 +30,16 @@ interface AlegeReferatProps {
   valoare?: string;
   /** Ce document se leaga — numai pentru titlu. */
   numeDocument?: string;
+  /** Titlul ferestrei, cand nu e o legare simpla. */
+  titlu?: string;
+  /** Fara randul "Fara referat": cand se porneste din referat, nu e un raspuns. */
+  faraDezlegare?: boolean;
   onAlege: (referatId: string) => void;
   onInchide: () => void;
 }
 
 export const AlegeReferat: React.FC<AlegeReferatProps> = ({
-  referate, valoare, numeDocument, onAlege, onInchide,
+  referate, valoare, numeDocument, titlu, faraDezlegare, onAlege, onInchide,
 }) => {
   const [q, setQ] = useState('');
   useEscape(onInchide);
@@ -57,7 +61,7 @@ export const AlegeReferat: React.FC<AlegeReferatProps> = ({
           className="hardware-card w-full sm:max-w-2xl max-h-[85vh] rounded-t-3xl sm:rounded-3xl shadow-2xl flex flex-col animate-slide-up">
           <div className="shrink-0 p-5 sm:p-6 border-b border-slate-100 flex items-start justify-between gap-3">
             <div className="min-w-0">
-              <h3 className="text-lg font-black text-slate-900 tracking-tight">Leaga de un referat</h3>
+              <h3 className="text-lg font-black text-slate-900 tracking-tight">{titlu || 'Leaga de un referat'}</h3>
               <p className="text-[12px] font-semibold text-slate-500 mt-0.5 truncate">
                 {numeDocument || 'Documentul de fundamentare'}
               </p>
@@ -81,14 +85,14 @@ export const AlegeReferat: React.FC<AlegeReferatProps> = ({
 
           <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar px-5 sm:px-6 pb-5 sm:pb-6 space-y-2">
             {/* Dezlegarea sta in capul listei: e tot un raspuns, nu o lipsa de raspuns. */}
-            <button onClick={() => onAlege('')}
+            {!faraDezlegare && <button onClick={() => onAlege('')}
               className={`w-full text-left p-4 rounded-2xl border-2 transition flex items-center gap-3 ${
  !valoare ? 'bg-slate-900 border-slate-900 text-white' : 'bg-slate-50 border-slate-200 hover:border-slate-300'
               }`}>
               <Unlink className="w-4 h-4 shrink-0" />
               <span className="text-[13px] font-bold">Fara referat</span>
               {!valoare && <Check className="w-4 h-4 ml-auto shrink-0" />}
-            </button>
+            </button>}
 
             {gasite.length === 0 ? (
               <p className="text-[13px] font-semibold text-slate-500 p-4">
