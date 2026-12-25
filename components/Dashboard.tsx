@@ -264,18 +264,18 @@ const Dashboard: React.FC<DashboardProps> = ({
         <StatCard
           title="Total echipamente" value={devices.length}
           icon={<Activity className="w-5 h-5" />} color="text-blue-600" bgColor="bg-blue-50"
-          note={sectii === 1 ? 'o sectie' : `${sectii} sectii`} tone="neutral"
+          note={sectii === 1 ? 'o secție' : `${sectii} secții`} tone="neutral"
         />
         <StatCard
           title="Aparate defecte" value={defecte}
           icon={<AlertTriangle className="w-5 h-5" />} color="text-red-700" bgColor="bg-red-50"
-          note={defecte === 0 ? 'Niciuna' : defecte === 1 ? 'Necesita interventie' : 'Necesita interventii'}
+          note={defecte === 0 ? 'Niciuna' : defecte === 1 ? 'Necesită intervenție' : 'Necesită intervenții'}
           tone={defecte === 0 ? 'ok' : 'alert'}
         />
         <StatCard
           title="Tichete active" value={pendingTasks}
           icon={<CheckSquare className="w-5 h-5" />} color="text-indigo-600" bgColor="bg-indigo-50"
-          note={pendingTasks === 0 ? 'Niciunul deschis' : 'In lucru'}
+          note={pendingTasks === 0 ? 'Niciunul deschis' : 'În lucru'}
           tone={pendingTasks === 0 ? 'ok' : 'neutral'}
         />
         <StatCard
@@ -293,7 +293,7 @@ const Dashboard: React.FC<DashboardProps> = ({
                   ? (neconfirmate.length
                       ? `${neconfirmate.length} fara raport atasat`
                       : 'Nimic in 30 zile')
-                : intarziate > 0 ? `${intarziate} cu termen depasit` : 'Urm. 30 zile'}
+                : intarziate > 0 ? `${intarziate} cu termen depășit` : 'Urm. 30 zile'}
           tone={upcomingMaintenance.length === 0
                   ? (neconfirmate.length ? 'neutral' : 'ok')
                   : intarziate > 0 ? 'alert' : 'warn'}
@@ -307,7 +307,7 @@ const Dashboard: React.FC<DashboardProps> = ({
           icon={<ShieldCheck className="w-5 h-5" />} color="text-red-700" bgColor="bg-red-50"
           note={metrologieRea.length === 0
             ? (metrologieGoala.length ? `${metrologieGoala.length} fara buletin trecut` : 'Toate valabile')
-            : 'Nu au voie sa fie folosite'}
+            : 'Nu au voie să fie folosite'}
           tone={metrologieRea.length > 0 ? 'alert' : metrologieGoala.length > 0 ? 'warn' : 'ok'}
         />
       </div>
@@ -931,17 +931,12 @@ const StatCard = React.memo(({ title, value, icon, note, tone, color, bgColor }:
   note: string; tone: keyof typeof TONES; color: string; bgColor: string;
 }) => (
   <div className="hardware-card min-w-0 p-3 sm:p-4 rounded-2xl group hover:border-blue-200 transition-colors">
-    <div className="flex flex-wrap items-start justify-between gap-2 mb-3">
-      <div className={`p-2.5 rounded-xl transition-transform group-hover:scale-110 shrink-0 ${bgColor} ${color}`}>
-        {icon}
-      </div>
-      {/* Nota se infasoara pe cartonasul ingust de pe telefon in loc sa iasa. */}
-      <span className={`text-[10px] sm:text-[11px] font-bold px-2 py-1 rounded-full text-right leading-tight ${TONES[tone]}`}>{note}</span>
+    <div className="flex items-center justify-between gap-2">
+      <div className={`p-2 rounded-xl shrink-0 ${bgColor} ${color}`}>{icon}</div>
+      <p className="text-2xl sm:text-3xl font-extrabold text-slate-900 tabular-nums tracking-tight">{value}</p>
     </div>
-    <div>
-      <p className="text-[12px] sm:text-[13px] font-bold text-slate-500 leading-snug min-h-[2.1rem]">{title}</p>
-      <p className="text-3xl sm:text-4xl font-extrabold text-slate-900 mt-0.5 tabular-nums tracking-tight">{value}</p>
-    </div>
+    <p className="mt-3 text-xs sm:text-[13px] font-bold text-slate-700 leading-snug min-h-[2.25rem]">{title}</p>
+    <span className={`inline-block text-[11px] font-semibold px-2 py-1 rounded-lg leading-tight ${TONES[tone]}`}>{note}</span>
   </div>
 ));
 

@@ -201,7 +201,7 @@ const AppStatusBar: React.FC = () => {
 
   return (
     <Portal>
-      <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-[800] w-[min(26rem,calc(100vw-2rem))] space-y-2">
+      <div className="fixed bottom-[calc(4.5rem+env(safe-area-inset-bottom))] lg:bottom-4 left-1/2 -translate-x-1/2 z-[800] w-[min(26rem,calc(100vw-2rem))] space-y-2">
         {notice && (
           <div
             data-notice={notice.tone}

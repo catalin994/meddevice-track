@@ -330,3 +330,20 @@
   .compact-menu .compact-sync + div { display: none; }
   .compact-menu .compact-sync { display: block; }
 }
+
+.device-profile .hardware-card { border-radius: 1rem; box-shadow: none; }
+.device-profile :is(input, select, textarea):focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }
+@media (max-width: 639px) {
+  .biomedic-header { padding-inline: 8px; gap: 4px; }
+  .biomedic-header > div, .biomedic-header > div > div { gap: 4px; }
+  .biomedic-header button { padding: 0; width: 40px; height: 42px; display: grid; place-items: center; }
+  .biomedic-header button.hidden { display:none; }
+  .biomedic-header h2 { max-width: calc(100vw - 338px); font-size: 13px; }
+  .biomedic-header .animate-spin { display: none; }
+  .device-profile :is(input,select,textarea) { font-size: 16px; }
+  .device-profile .hardware-card { padding: 14px; }
+}
+@media (max-width: 367px) {
+  .biomedic-header button { width: 36px; }
+  .biomedic-header h2 { display:none; }
+}

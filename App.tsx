@@ -1,3 +1,4 @@
+import DeadlineCenter from './components/DeadlineCenter';
 import { useInventory } from './components/useInventory';
 
 import React, { useState, useEffect, useMemo, useCallback, useRef, Suspense, lazy } from 'react';
@@ -90,7 +91,7 @@ const VIEW_LABELS: Record<string, string> = {
 const ECRANE_CU_ACTIUNI = new Set(['DASHBOARD', 'INVENTORY', 'TASKS']);
 
 const VIEW_LABELS_SHORT: Record<string, string> = {
-  DEVICE_DETAIL: 'Dispozitiv',
+  DEVICE_DETAIL: 'Fișă',
   ADD_DEVICE: 'Adauga',
   TASKS: 'Tichete',
   // "Configurare" nu incapea in cele ~140px ramase pe telefon si iesea
@@ -1420,7 +1421,7 @@ const App: React.FC = () => {
 
       <main className={`flex-1 flex flex-col overflow-hidden relative ${isStandalone ? 'bg-white' : ''}`}>
         {!isStandalone && (
-          <header className="h-16 sm:h-[72px] bg-white border-b border-slate-200 flex items-center justify-between px-3 sm:px-6 lg:px-10 shrink-0 z-50 gap-2">
+          <header className="biomedic-header h-16 sm:h-[72px] bg-white border-b border-slate-200 flex items-center justify-between px-3 sm:px-6 lg:px-10 shrink-0 z-50 gap-2">
             <div className="flex items-center gap-2 sm:gap-3 shrink-0 min-w-0">
                <button aria-expanded={!compact} aria-label={compact ? 'Extinde meniul' : 'Restrânge meniul'}
                  onClick={() => setCompact(c => !c)} className="hidden lg:block p-2 text-slate-600 hover:bg-blue-50 rounded-lg">
@@ -1477,7 +1478,9 @@ const App: React.FC = () => {
                  </div>
                )}
             </div>
-            <div className="flex flex-1 min-w-0 items-center justify-end gap-1.5 sm:gap-3">
+            <div className="flex flex-1 min-w-0 items-center justify-end gap-1 sm:gap-3">
+              {currentUser && <DeadlineCenter key={currentUser.id} userId={currentUser.id} devices={devices} contracts={contracte}
+                finance={canFinance} onDevice={handleSelectDevice} onContracts={() => {navigate('FINANCE');setTabFinanciar('CONTRACTS');}}/>}
               {isSyncing && (
                 <div className="flex items-center gap-2.5 px-2.5 sm:px-4 py-2 bg-blue-50 border border-blue-100 rounded-xl">
                   <Loader2 className="w-3.5 h-3.5 text-blue-600 animate-spin" />
@@ -1690,6 +1693,15 @@ const App: React.FC = () => {
             </div>
           )}
         </div>
+        {!isStandalone && <nav aria-label="Navigare rapidă" className="lg:hidden grid grid-cols-4 border-t border-slate-200 bg-white shrink-0 pb-[env(safe-area-inset-bottom)]">
+          {([
+            ['DASHBOARD', 'Panou', LayoutDashboard], ['INVENTORY','Inventar',List],
+            ['TASKS','Tichete',CheckSquare], ['PLANNER','Planificare',CalendarRange],
+          ] as const).map(([id,label,Icon]) => <button key={id} onClick={()=>navigate(id)} aria-current={view===id?'page':undefined}
+            className={'flex flex-col items-center gap-1 text-[11px] py-2 font-semibold '+(view===id?'bg-blue-50 text-blue-700':'text-slate-600')}>
+            <Icon size={19}/>{label}
+          </button>)}
+        </nav>}
       </main>
 
       {isSidebarOpen && (

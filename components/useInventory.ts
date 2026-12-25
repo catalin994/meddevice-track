@@ -37,7 +37,7 @@ export function useInventory(userId?: string) {
     }
   }, [key]);
   const current = session?.key === key ? session : undefined;
-  return {checked: current?.scans ?? new Map<string, number>(), update, saved: current?.saved};
+  return {userId, checked: current?.scans ?? new Map<string, number>(), update, saved: current?.saved};
 }
 
 export type InventorySession = ReturnType<typeof useInventory>;

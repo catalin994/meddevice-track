@@ -84,7 +84,7 @@ export default defineConfig(({ mode }) => {
             // un referat facut in sectie, fara semnal, ar iesi pe formatul
             // aplicatiei in loc de hartia spitalului — adica altfel decat cel
             // facut in birou, si nimeni n-ar intelege de ce.
-            globPatterns: ['**/*.{css,html,ico,png,svg,woff2,js,docx}'],
+            globPatterns: ['**/*.{css,html,ico,png,svg,woff2,ttf,js,docx}'],
             maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
             globIgnores: [
               // Precacheat, ar raspunde chiar din copia despre care intreaba,

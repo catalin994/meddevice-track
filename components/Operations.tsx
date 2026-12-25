@@ -1,3 +1,4 @@
+import { useTeamInventory } from './useTeamInventory';
 import React, { lazy, Suspense, useMemo, useState } from 'react';
 import type { InventorySession } from './useInventory';
 import Portal from './Portal';
@@ -36,7 +37,14 @@ export default function Operations({ inventory, devices, alerts, role, canFinanc
   const [dept, setDept] = useState('');
   const [status, setStatus] = useState('');
   const [scanner, scan] = useState(false);
-  const {checked, update, saved} = inventory;
+  const {update, saved} = inventory;
+  const [round, setRound] = useState('');
+  const [code, setCode] = useState('');
+  const team = useTeamInventory(inventory.userId,round,tab===2);
+  const checked = round ? team.current?.checked ?? new Map<string,number>() : inventory.checked;
+  const waiting = !!round && (!team.current || team.busy || !!team.error);
+  const blocked = waiting || (!!round && role === 'VIZUALIZARE');
+  const [writingPdf, setWritingPdf] = useState(false);
   const [manual, setManual] = useState('');
   const scanTime = (id: string) => new Date(checked.get(id)!).toLocaleString('ro-RO');
   const [message, notify] = useState('');
@@ -53,8 +61,9 @@ export default function Operations({ inventory, devices, alerts, role, canFinanc
   const report = tab === 2 ? active.filter(d => checked.has(d.id) === showDone)
     : scope.filter(d => !status || d.status === status);
 
-  function mark(raw: string, typed = false) {
+  async function mark(raw: string, typed = false) {
     scan(false);
+    if (blocked) return;
     const key = raw.trim().toLowerCase();
     const exact = !typed && devices.find(d => String(d.id) === raw.trim());
     const found = exact ? [exact] : devices.filter(d => key &&
@@ -62,8 +71,9 @@ export default function Operations({ inventory, devices, alerts, role, canFinanc
     if (found.length !== 1) return notify(found.length ? 'Cod ambiguu. Verifică seria.' : 'Cod necunoscut.');
     const d = found[0];
     if (!active.includes(d)) return notify('Aparatul este casat sau aparține altei secții.');
+    if (round && !checked.has(d.id) && !await team.write(d.id)) return notify('Verificarea nu a fost confirmată în cloud. Verifică lista și reîncearcă.');
     notify(d.name + (checked.has(d.id) ? ' · deja scanat' : ' · verificat'));
-    if (!checked.has(d.id)) update(new Map(checked).set(d.id, Date.now()));
+    if (!round && !checked.has(d.id)) update(new Map(checked).set(d.id, Date.now()));
     setManual('');
   }
 
@@ -74,7 +84,7 @@ export default function Operations({ inventory, devices, alerts, role, canFinanc
     const headers = ['Aparat', 'Nr. inventar', 'Departament', 'Stare', ...(withSerial ? ['Serie'] : []), ...(timestamp ? ['Verificat la'] : [])];
     try {
       await scrieTabel({ fisier: title, foaie: title, titlu: title,
-        subtitlu: [dept || 'Toate secțiile', new Date().toLocaleString('ro-RO')].join(' · '),
+        subtitlu: [tab === 2 && round ? 'Echipa ' + round : '',dept || 'Toate secțiile', new Date().toLocaleString('ro-RO')].filter(Boolean).join(' · '),
         coloane: headers.map(cap => ({ cap, latime: cap === 'Aparat' ? 42 : 26 })),
         randuri: report.map(d => [d.name, d.inventoryNumber || '', d.department || '', DEVICE_STATUS_RO[d.status] || d.status,
           ...(withSerial ? [d.serialNumber || ''] : []), ...(timestamp ? [scanTime(d.id)] : [])]) });
@@ -126,35 +136,59 @@ export default function Operations({ inventory, devices, alerts, role, canFinanc
           <option value="">Toate secțiile</option>
           {[...new Set(devices.map(d => d.department).filter(Boolean))].sort().map(v => <option key={v}>{v}</option>)}
         </select>}
-        {tab === 2 && <button className={action} disabled={!active.length} onClick={() => scan(true)}><ScanLine size={16}/> Scanează QR</button>}
+        {tab === 2 && <button className={action} disabled={!active.length || blocked} onClick={() => scan(true)}><ScanLine size={16}/> Scanează QR</button>}
         {tab === 3 && <select className={field} aria-label="Stare aparat" value={status} onChange={e => setStatus(e.target.value)}>
           <option value="">Toate stările</option>
           {Object.values(DeviceStatus).map(v => <option key={v} value={v}>{DEVICE_STATUS_RO[v]}</option>)}
         </select>}
+        {tab === 3 && <button className={action} disabled={writingPdf || !report.length} onClick={async ()=>{
+          setWritingPdf(true);setError('');
+          try {
+            const scope = [dept||'Toate secțiile',status ? DEVICE_STATUS_RO[status as DeviceStatus] : 'Toate stările'].join(' · ');
+            await (await import('../services/managementPdf')).managementPdf(report,scope);
+          } catch {setError('Raportul PDF nu a putut fi generat.');} finally {setWritingPdf(false);}
+        }}>{writingPdf?'Se generează…':'PDF conducere'}</button>}
         {tab >= 2 && <>
           <label><input type="checkbox" checked={withSerial} onChange={e => includeSerial(e.target.checked)}/> Include seria</label>
-          <button disabled={!report.length} className={action} onClick={download}><Download size={16}/> Excel ({report.length})</button>
+          <button disabled={!report.length || (tab===2 && waiting)} className={action} onClick={download}><Download size={16}/> Excel ({report.length})</button>
         </>}
       </div>
       {error && <p role="alert">{error}</p>}
       {tab === 1 && <p>Scor orientativ pentru planificare, fără valoare clinică. Defect +40, mentenanță documentată restantă +30, reparații +5 fiecare (max. 20), vechime de la achiziție ≥10 ani +10. Datele lipsă nu adaugă puncte.</p>}
       {tab === 2 && <>
-        <p>Verificate {done} din {active.length} · Aparatele casate sunt excluse.</p>
-        {saved ? <p>Progres salvat în acest browser pentru contul tău. Reia inventarierea pentru a începe o rundă nouă.</p>
-          : <p role="alert">Salvarea locală nu este confirmată. Exportă lista înainte să închizi aplicația.</p>}
+        {team.available && <div className="rounded-xl p-3 bg-blue-50 space-y-2">
+          {round ? <>
+            <div className="flex items-center flex-wrap gap-3">
+              <strong className="break-all">Runda echipei · {round}</strong>
+              <button disabled={team.busy} className="underline" onClick={team.refresh}>Actualizează</button>
+              <button disabled={team.busy} className="underline" onClick={()=>{setRound('');notify('');setManual('');}}>Revino la personal</button>
+            </div>
+            <p role="status">{team.error || (team.busy?'Se salvează…':!team.current?'Se sincronizează…':'Actualizare la 15 secunde. Pentru o rundă nouă folosiți alt cod.')}</p>
+          </> : <>
+            <p>Inventariere în echipă · folosiți același cod de rundă în unitate. Lista personală rămâne separată.</p>
+            <form className="flex flex-wrap gap-2" onSubmit={e=>{e.preventDefault();if(/^[A-Z0-9-]{3,32}$/.test(code)){setRound(code);notify('');setManual('');toggleDone(false);}}}>
+              <input aria-label="Cod rundă" className={field} placeholder="Ex. ATI-2026" maxLength={32} value={code}
+                onChange={e=>setCode(e.target.value.toUpperCase().replace(/[^A-Z0-9-]/g,''))}/>
+              <button disabled={code.length<3} className={action}>Intră în rundă</button>
+            </form>
+          </>}
+        </div>}
+        {!waiting && <p>Verificate {done} din {active.length} · Aparatele casate sunt excluse.</p>}
+        {!round && (saved ? <p>Progres salvat în acest browser pentru contul tău. Reia inventarierea pentru a începe o rundă nouă.</p>
+          : <p role="alert">Salvarea locală nu este confirmată. Exportă lista înainte să închizi aplicația.</p>)}
         <form className="flex flex-wrap gap-2" onSubmit={e => {e.preventDefault(); mark(manual, true);}}>
           <input className={field} aria-label="Serie sau număr de inventar" placeholder="Serie sau nr. inventar"
             value={manual} onChange={e => setManual(e.target.value)} />
-          <button className={action} disabled={!manual.trim()}>Confirmă manual</button>
+          <button className={action} disabled={!manual.trim() || blocked}>Confirmă manual</button>
         </form>
         <progress className="w-full accent-blue-600" value={done} max={active.length || 1}/>
         <div className="flex flex-wrap gap-3 items-center">
           <select aria-label="Rezultat inventariere" className={field} value={Number(showDone)} onChange={e => toggleDone(e.target.value === '1')}>
             <option value="0">Neverificate</option><option value="1">Verificate</option>
           </select>
-          <button disabled={!checked.size} className="underline" onClick={() => {
-            if (confirm('Ștergi scanările din toate secțiile?')) { update(new Map()); notify(''); }
-          }}>Reia inventarierea</button>
+          {!round && <button disabled={!checked.size} className="underline" onClick={() => {
+            if (confirm('Ștergi verificările personale din toate secțiile de pe acest dispozitiv?')) { update(new Map()); notify(''); }
+          }}>Reia inventarierea</button>}
           <span role="status">{message}</span>
         </div>
       </>}
@@ -168,18 +202,22 @@ export default function Operations({ inventory, devices, alerts, role, canFinanc
           <span><b>{d.name} · {d.inventoryNumber || d.serialNumber}</b><br/>{reasons.join(' · ') || 'Fără factori înregistrați'}</span>
           <b className="text-blue-700 shrink-0">{score} / 100</b>
         </button>)}
-        {tab >= 2 && report.map(d => <div key={d.id} className={row}><span>{d.name} · {d.inventoryNumber} {withSerial && d.serialNumber}</span><span>{d.department}</span>
+        {tab >= 2 && !(tab===2 && waiting) && report.map(d => <div key={d.id} className={row}><span>{d.name} · {d.inventoryNumber} {withSerial && d.serialNumber}</span><span>{d.department}</span>
           {tab === 2 && showDone && <div className="text-right text-xs">
             {scanTime(d.id)}
-            <button className="block ml-auto mt-1 text-blue-700 underline" onClick={() => {
+            {(!round || team.current?.mine.has(d.id)) && <button disabled={blocked} className="block ml-auto mt-1 text-blue-700 underline" onClick={async () => {
+              if(round) {
+                notify(await team.write(d.id,true) ? 'Verificarea ta a fost anulată.' : 'Anularea nu a fost confirmată.');
+                return;
+              }
               const next = new Map(checked);
               next.delete(d.id);
               update(next);
               notify(d.name + ' · verificare anulată');
-            }}>Anulează verificarea</button>
+            }}>Anulează verificarea</button>}
           </div>}
         </div>)}
-        {!(tab === 0 ? filtered : tab === 1 ? ranked : report).length && <p>Niciun rezultat pentru selecția curentă.</p>}
+        {!(tab===2 && waiting) && !(tab === 0 ? filtered : tab === 1 ? ranked : report).length && <p>Niciun rezultat pentru selecția curentă.</p>}
       </div>
     </div>}
     {scanner && <Suspense fallback={<p>Se deschide camera…</p>}><Portal><Scanner onScan={mark} onClose={() => scan(false)}/></Portal></Suspense>}
