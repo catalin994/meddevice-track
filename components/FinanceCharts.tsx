@@ -1,10 +1,11 @@
 
 import React from 'react';
-import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, Cell } from 'recharts';
+import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, Legend } from 'recharts';
 
 interface MonthlySpend {
   month: string;
   total: number;
+  previous: number;
 }
 
 interface FinanceChartsProps {
@@ -21,14 +22,12 @@ const FinanceCharts: React.FC<FinanceChartsProps> = ({ monthlyData, currency }) 
           <XAxis dataKey="month" tick={{ fontSize: 10, fontWeight: 700, fill: '#94a3b8' }} axisLine={false} tickLine={false} />
           <YAxis tick={{ fontSize: 10, fontWeight: 700, fill: '#94a3b8' }} axisLine={false} tickLine={false} width={60} />
           <Tooltip
-            formatter={(value: any) => [`${Number(value).toLocaleString()} ${currency}`, 'Cost']}
+            formatter={(value: any) => `${Number(value).toLocaleString('ro-RO')} ${currency}`}
             contentStyle={{ borderRadius: 16, border: '1px solid #e2e8f0', fontSize: 12, fontWeight: 700 }}
           />
-          <Bar dataKey="total" radius={[8, 8, 0, 0]} maxBarSize={48}>
-            {monthlyData.map((_, i) => (
-              <Cell key={i} fill={i === monthlyData.length - 1 ? '#2563eb' : '#93c5fd'} />
-            ))}
-          </Bar>
+          <Legend wrapperStyle={{fontSize: 12}} />
+          <Bar dataKey="previous" name="Aceeași lună anul trecut" fill="#94a3b8" radius={[4,4,0,0]} maxBarSize={28} />
+          <Bar dataKey="total" name="Ultimele 12 luni" fill="#2563eb" radius={[4,4,0,0]} maxBarSize={28} />
         </BarChart>
       </ResponsiveContainer>
     </div>

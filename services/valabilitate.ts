@@ -1,4 +1,4 @@
-import { DeviceFile, MedicalDevice } from '../types';
+import type { DeviceFile, MedicalDevice } from '../types';
 
 /**
  * Pana cand tine o hartie.
@@ -43,11 +43,10 @@ export const zi = (data: string): string => {
  */
 export const valabilitatea = (pana?: string, azi = new Date()): Valabilitate | null => {
   if (!pana) return null;
-  const capat = Date.parse(`${pana}T00:00:00`);
-  if (Number.isNaN(capat)) return null;
+  // Compare calendar dates without shifting local midnight to the previous UTC day.
+  const inceput = Date.parse(`${pana}T00:00:00Z`);
+  if (!Number.isFinite(inceput) || new Date(inceput).toISOString().slice(0,10) !== pana) return null;
   const acum = Date.UTC(azi.getFullYear(), azi.getMonth(), azi.getDate());
-  const inceput = Date.UTC(
-    new Date(capat).getUTCFullYear(), new Date(capat).getUTCMonth(), new Date(capat).getUTCDate());
   const zile = Math.round((inceput - acum) / ZI);
 
   const stare: StareaValabilitatii = zile < 0 ? 'expirat' : zile <= PRAG_APROAPE ? 'aproape' : 'valabil';

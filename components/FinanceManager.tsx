@@ -269,18 +269,22 @@ const FinanceManager: React.FC<FinanceManagerProps> = ({
   }, [invoices, dominantCurrency, globalContracts]);
 
   const monthlyData = useMemo(() => {
-    const months: { month: string; total: number }[] = [];
     const now = new Date();
-    for (let i = 11; i >= 0; i--) {
-      const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
-      const key = d.toISOString().slice(0, 7); // YYYY-MM
-      const label = d.toLocaleDateString('ro-RO', { month: 'short' });
-      const total = invoices
-        .filter(inv => inv.currency === dominantCurrency && inv.issueDate?.startsWith(key))
-        .reduce((s, inv) => s + inv.amount, 0);
-      months.push({ month: label, total });
+    const sums = new Map<string, number>();
+    for (const invoice of invoices) {
+      if (invoice.currency !== dominantCurrency || !invoice.issueDate) continue;
+      const key = invoice.issueDate.slice(0, 7);
+      sums.set(key, (sums.get(key) || 0) + invoice.amount);
     }
-    return months;
+    return Array.from({length: 12}, (_, i) => {
+      const d = new Date(now.getFullYear(), now.getMonth() - 11 + i, 1);
+      const month = String(d.getMonth() + 1).padStart(2, '0');
+      return {
+        month: d.toLocaleDateString('ro-RO', {month:'short', year:'2-digit'}),
+        total: sums.get(d.getFullYear() + '-' + month) || 0,
+        previous: sums.get((d.getFullYear() - 1) + '-' + month) || 0,
+      };
+    });
   }, [invoices, dominantCurrency]);
 
   const expiringContracts = useMemo(() => {

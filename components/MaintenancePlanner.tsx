@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
+import { valabilitatea } from '../services/valabilitate';
 import { notify } from '../services/notices';
 import { scrieTabel } from '../services/exportExcel';
 import { MedicalDevice, MaintenanceRecord, MaintenanceType, DeviceStatus, DEVICE_STATUS_RO } from '../types';
@@ -46,9 +47,11 @@ interface ScheduleDraft {
   frequency: string;
   tasks: string;
   isModified: boolean;
+  pendingRecord?: string;
 }
 
 const MaintenancePlanner: React.FC<MaintenancePlannerProps> = ({ devices, onApplyPlan, onSelectDevice }) => {
+  const [period, setPeriod] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [drafts, setDrafts] = useState<Record<string, ScheduleDraft>>({});
   const [viewMode, setViewMode] = useState<'LIST' | 'CALENDAR'>('LIST');
@@ -69,11 +72,11 @@ const MaintenancePlanner: React.FC<MaintenancePlannerProps> = ({ devices, onAppl
     }, { rootMargin: '600px' });
     observer.observe(sentinel);
     return () => observer.disconnect();
-  }, [viewMode]);
+  }, [viewMode, visibleCount, devices.length, searchQuery, period]);
 
   useEffect(() => {
     setVisibleCount(BATCH_SIZE);
-  }, [searchQuery]);
+  }, [searchQuery, period]);
 
   const handleCalendarReschedule = useCallback((device: MedicalDevice, newDate: string) => {
     onApplyPlan([{ ...device, nextMaintenanceDate: newDate }]);
@@ -88,7 +91,14 @@ const MaintenancePlanner: React.FC<MaintenancePlannerProps> = ({ devices, onAppl
       let changed = false;
       const next = { ...prev };
       devices.forEach(device => {
-        if (!next[device.id]) {
+        const old = next[device.id];
+        if (old?.isModified && device.maintenanceHistory?.some(r =>
+            r.id === old.pendingRecord && r.nextScheduledDate === old.nextScheduledDate)) {
+          next[device.id] = {...old, isModified: false, pendingRecord: undefined};
+          changed = true;
+        }
+        if (!next[device.id] || (!next[device.id].isModified && device.nextMaintenanceDate &&
+            device.nextMaintenanceDate !== next[device.id].nextScheduledDate)) {
           next[device.id] = {
             deviceId: device.id,
             nextScheduledDate: device.nextMaintenanceDate || new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
@@ -106,38 +116,39 @@ const MaintenancePlanner: React.FC<MaintenancePlannerProps> = ({ devices, onAppl
   const handleUpdateDraft = useCallback((deviceId: string, updates: Partial<ScheduleDraft>) => {
     setDrafts(prev => ({
       ...prev,
-      [deviceId]: { ...prev[deviceId], ...updates, isModified: true }
+      [deviceId]: { ...prev[deviceId], ...updates, pendingRecord: undefined, isModified: true }
     }));
   }, []);
 
   const filteredDevices = useMemo(() => {
     const term = (searchQuery || '').toLowerCase().trim();
-    if (!term) return devices;
-
-    return devices.filter(d => 
-      (d.name || '').toLowerCase().includes(term) || 
-      (d.model || '').toLowerCase().includes(term) || 
-      (d.serialNumber || '').toLowerCase().includes(term) ||
-      (d.department || '').toLowerCase().includes(term)
-    );
-  }, [devices, searchQuery]);
+    return devices.filter(d => {
+      if (term && ![d.name, d.model, d.serialNumber, d.department, d.inventoryNumber]
+        .some(v => String(v ?? '').toLowerCase().includes(term))) return false;
+      if (!period) return true;
+      if (d.status === DeviceStatus.RETIRED) return false;
+      const days = valabilitatea(d.nextMaintenanceDate?.slice(0,10))?.zile;
+      if (days == null) return period === 'missing';
+      return period === 'late' ? days < 0 : period === 'soon' && days >= 0 && days <= 30;
+    });
+  }, [devices, searchQuery, period]);
 
   const modifiedCount = useMemo(() => 
-    (Object.values(drafts) as ScheduleDraft[]).filter(d => d.isModified).length
-  , [drafts]);
+    devices.filter(d => drafts[d.id]?.isModified).length
+  , [devices, drafts]);
 
   const handleExportSchedule = useCallback(async () => {
-    if (devices.length === 0) return notify('Nu exista dispozitive de exportat.', 'warning');
+    if (filteredDevices.length === 0) return notify('Nu exista dispozitive de exportat.', 'warning');
 
     const acum = new Date();
-    const peStare = devices.reduce((acc, d) => {
+    const peStare = filteredDevices.reduce((acc, d) => {
       acc[d.status] = (acc[d.status] || 0) + 1;
       return acc;
     }, {} as Record<string, number>);
 
-    const randuri = devices.map(device => {
+    const randuri = filteredDevices.map(device => {
       const draft = drafts[device.id] || { nextScheduledDate: '', frequency: 'N/A', tasks: 'N/A' };
-      const data = new Date(draft.nextScheduledDate);
+      const data = new Date((device.nextMaintenanceDate || '').slice(0,10) + 'T00:00:00');
       const fereastra = isNaN(data.getTime())
         ? 'NEPROGRAMAT'
         : `${MONTHS[data.getMonth()].toUpperCase()} ${data.getFullYear()}`;
@@ -147,6 +158,7 @@ const MaintenancePlanner: React.FC<MaintenancePlannerProps> = ({ devices, onAppl
         device.model,
         device.serialNumber,
         device.department,
+        device.nextMaintenanceDate?.slice(0,10) || '',
         fereastra,
         FREQUENCY_RO[draft.frequency] || draft.frequency,
         draft.tasks,
@@ -159,8 +171,8 @@ const MaintenancePlanner: React.FC<MaintenancePlannerProps> = ({ devices, onAppl
         fisier: `Biomedic_Raport_Echipamente_${acum.toISOString().split('T')[0]}`,
         foaie: 'Raport',
         titlu: 'BIOMEDIC — PROGRAM DE MENTENANTA SI SERVICE',
-        subtitlu: `Generat: ${acum.toLocaleString('ro-RO')}  •  ${devices.length} `
-          + `${devices.length === 1 ? 'dispozitiv' : 'dispozitive'}`
+        subtitlu: `Generat: ${acum.toLocaleString('ro-RO')}  •  ${filteredDevices.length} `
+          + `${filteredDevices.length === 1 ? 'dispozitiv' : 'dispozitive'}`
           + `  •  active: ${peStare[DeviceStatus.ACTIVE] || 0}`
           + `  •  in service: ${peStare[DeviceStatus.MAINTENANCE] || 0}`,
         coloane: [
@@ -169,6 +181,7 @@ const MaintenancePlanner: React.FC<MaintenancePlannerProps> = ({ devices, onAppl
           { cap: 'Model / versiune', latime: 20 },
           { cap: 'Numar serie', latime: 22, centrat: true },
           { cap: 'Departament', latime: 20 },
+          { cap: 'Data salvată', latime: 18 },
           { cap: 'Luna programata', latime: 18, centrat: true },
           { cap: 'Ciclu mentenanta', latime: 18, centrat: true },
           { cap: 'Detalii tehnice', latime: 40 },
@@ -180,7 +193,7 @@ const MaintenancePlanner: React.FC<MaintenancePlannerProps> = ({ devices, onAppl
       console.error('Export error:', err);
       notify('Generarea raportului a esuat.', 'error');
     }
-  }, [devices, drafts]);
+  }, [filteredDevices, drafts]);
 
   const commitAllSchedules = useCallback(() => {
     if (modifiedCount === 0) {
@@ -188,11 +201,11 @@ const MaintenancePlanner: React.FC<MaintenancePlannerProps> = ({ devices, onAppl
       return;
     }
 
-    const updatedDevices = devices.map(device => {
+    const updatedDevices = devices.filter(d => drafts[d.id]?.isModified).map(device => {
       const draft = drafts[device.id] as ScheduleDraft | undefined;
       if (draft && draft.isModified) {
         const newRecord: MaintenanceRecord = {
-          id: `SCHED-${Math.floor(Math.random() * 90000)}`,
+          id: `SCHED-${Date.now()}-${device.id}`,
           date: new Date().toISOString().split('T')[0],
           type: MaintenanceType.PREVENTIVE,
           technician: 'Planificator mentenanta',
@@ -202,15 +215,22 @@ const MaintenancePlanner: React.FC<MaintenancePlannerProps> = ({ devices, onAppl
         };
         return {
           ...device,
-          maintenanceHistory: [newRecord, ...device.maintenanceHistory],
+          maintenanceHistory: [newRecord, ...(device.maintenanceHistory || [])],
           nextMaintenanceDate: draft.nextScheduledDate
         };
       }
       return device;
     });
 
+    setDrafts(prev => {
+      const next = {...prev};
+      updatedDevices.forEach(d => {
+        next[d.id] = {...prev[d.id], pendingRecord: d.maintenanceHistory[0].id};
+      });
+      return next;
+    });
     onApplyPlan(updatedDevices);
-    notify(`Programarile au fost aplicate pentru ${modifiedCount} dispozitive.`, 'success');
+
   }, [devices, drafts, modifiedCount, onApplyPlan]);
 
   return (
@@ -232,7 +252,7 @@ const MaintenancePlanner: React.FC<MaintenancePlannerProps> = ({ devices, onAppl
               className={`px-5 py-3.5 rounded-xl text-[11px] font-bold transition ${viewMode === 'LIST' ? 'bg-white text-slate-900 shadow' : 'text-slate-600'}`}>
               Lista
             </button>
-            <button onClick={() => setViewMode('CALENDAR')}
+            <button onClick={() => {if (period === 'missing') setPeriod(''); setViewMode('CALENDAR')}}
               className={`px-5 py-3.5 rounded-xl text-[11px] font-bold transition ${viewMode === 'CALENDAR' ? 'bg-white text-slate-900 shadow' : 'text-slate-600'}`}>
               Calendar
             </button>
@@ -241,7 +261,7 @@ const MaintenancePlanner: React.FC<MaintenancePlannerProps> = ({ devices, onAppl
             <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-500 w-5 h-5" />
             <input 
               type="text"
-              placeholder="Cauta aparat, model sau serie..."
+              placeholder="Aparat, serie, inventar sau secție"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               className="w-full pl-12 pr-6 py-4 bg-slate-50 border-none rounded-2xl focus:ring-4 focus:ring-blue-500/10 outline-none text-sm font-bold shadow-inner"
@@ -252,7 +272,7 @@ const MaintenancePlanner: React.FC<MaintenancePlannerProps> = ({ devices, onAppl
               onClick={handleExportSchedule}
               className="px-4 sm:px-6 py-3.5 sm:py-4 bg-white border-2 border-slate-200 text-slate-600 rounded-2xl font-bold text-[13px] hover:bg-slate-50 transition shadow-sm flex items-center justify-center gap-2 whitespace-nowrap"
             >
-              <FileSpreadsheet className="w-5 h-5" /> Exporta Program
+              <FileSpreadsheet className="w-5 h-5" /> Exportă selecția
             </button>
             <button 
               onClick={commitAllSchedules}
@@ -271,10 +291,22 @@ const MaintenancePlanner: React.FC<MaintenancePlannerProps> = ({ devices, onAppl
         </div>
       </div>
 
+      <div className="flex flex-wrap gap-3 items-center text-sm text-slate-700">
+        <select aria-label="Termen mentenanță" className="rounded-xl border border-slate-200 bg-white px-3 py-2.5 max-w-full"
+          value={period} onChange={e => {setPeriod(e.target.value); if (e.target.value === 'missing') setViewMode('LIST')}}>
+          <option value="">Toate aparatele</option>
+          <option value="late">Termen depășit</option>
+          <option value="soon">Astăzi și următoarele 30 de zile</option>
+          <option value="missing">Fără programare</option>
+        </select>
+        <span role="status">{filteredDevices.length} din {devices.length} · după data salvată</span>
+        {(searchQuery || period) && <button className="text-blue-700 font-semibold" onClick={() => {setPeriod(''); setSearchQuery('')}}>Resetează</button>}
+      </div>
+
       {/* Calendar View */}
       {viewMode === 'CALENDAR' && (
         <MaintenanceCalendar
-          devices={devices}
+          devices={filteredDevices}
           onReschedule={handleCalendarReschedule}
           onSelectDevice={onSelectDevice}
         />
@@ -359,15 +391,14 @@ const MaintenanceCard = React.memo(({
 
   // Parse current date to get month and year indices
   const currentDate = new Date(draft.nextScheduledDate || Date.now());
-  const selectedMonth = currentDate.getMonth(); // 0-11
-  const selectedYear = currentDate.getFullYear();
+  const selectedMonth = currentDate.getUTCMonth(); // 0-11
+  const selectedYear = currentDate.getUTCFullYear();
 
   const handleDatePartChange = useCallback((part: 'month' | 'year', value: number) => {
     const newDate = new Date(draft.nextScheduledDate || Date.now());
-    if (part === 'month') newDate.setMonth(value);
-    if (part === 'year') newDate.setFullYear(value);
-    // Normalize to 1st of month
-    newDate.setDate(1);
+    newDate.setUTCDate(1);
+    if (part === 'month') newDate.setUTCMonth(value);
+    if (part === 'year') newDate.setUTCFullYear(value);
     onUpdateDraft(device.id, { nextScheduledDate: newDate.toISOString().split('T')[0] });
   }, [draft.nextScheduledDate, device.id, onUpdateDraft]);
 
@@ -382,6 +413,8 @@ const MaintenanceCard = React.memo(({
       <div className="flex justify-between items-start mb-6">
         <div className="flex-1">
           <h4 className="font-black text-slate-900 text-lg leading-tight break-words">{device.name}</h4>
+          <p className="text-sm text-slate-600 mt-2">{device.nextMaintenanceDate
+            ? 'Termen salvat · ' + device.nextMaintenanceDate.slice(0,10) : 'Fără programare · data propusă nu este salvată'}</p>
           <div className="flex flex-col gap-1 mt-2">
             <div className="flex items-center gap-2 text-[11px] font-bold text-blue-600 bg-blue-50 w-fit px-2 py-0.5 rounded-md uppercase tracking-wide">
               <Box className="w-3 h-3" /> Model: {device.model || 'N/A'}
@@ -422,6 +455,7 @@ const MaintenanceCard = React.memo(({
                 aria-label="Anul programarii"
                 className="w-full bg-slate-50 border border-slate-200 px-3 py-3 rounded-xl text-xs font-bold text-slate-700 outline-none appearance-none cursor-pointer focus:border-blue-500 transition-all"
               >
+                {Number.isFinite(selectedYear) && !yearOptions.includes(selectedYear) && <option value={selectedYear}>{selectedYear}</option>}
                 {yearOptions.map(y => <option key={y} value={y}>{y}</option>)}
               </select>
               <ChevronDown className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500 pointer-events-none" />
@@ -458,7 +492,7 @@ const MaintenanceCard = React.memo(({
       <div className="mt-6 pt-4 border-t border-slate-50 flex items-center justify-between">
         <div className="flex items-center gap-2">
           <Activity className="w-4 h-4 text-blue-400" />
-          <span className="text-[11px] font-bold text-slate-500 uppercase tracking-tighter">Stare dispozitiv: Nominala</span>
+          <span className="text-[11px] font-bold text-slate-500 uppercase tracking-tighter">{DEVICE_STATUS_RO[device.status] || device.status}</span>
         </div>
         {!draft.isModified && (
           <span className="text-[11px] font-black text-slate-500 uppercase tracking-wide italic">Nemodificat</span>

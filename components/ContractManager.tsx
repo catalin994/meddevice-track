@@ -1,5 +1,7 @@
 
 import React, { useCallback, useRef, useState, Suspense } from 'react';
+import { valabilitatea } from '../services/valabilitate';
+import { PRAGURI } from '../services/termene';
 import { notify } from '../services/notices';
 import { Contract, MedicalDevice, Invoice, InvoiceStatus, DeviceFile, normaliseInvoiceStatus } from '../types';
 import { ShieldCheck, Plus, X, Wand2, Search, Check, Info, Calendar, DollarSign, Phone, FileText, ChevronRight, Loader2, Pencil, Eye } from 'lucide-react';
@@ -13,6 +15,24 @@ import Portal from './Portal';
 import Poza, { pozaAparatului } from './Poza';
 import useTragere from './useTragere';
 const FileViewer = React.lazy(() => import('./FileViewer'));
+function contractPeriod(c: Contract) {
+  const end = valabilitatea(c.endDate)?.zile;
+  const start = valabilitatea(c.startDate)?.zile;
+  if (end == null || (start != null && start > end)) return 'Dată de verificat';
+  if (end < 0) return 'Expirat';
+  if (start != null && start > 0) return 'Viitor';
+  if (end <= PRAGURI.contract) return 'Expiră curând';
+  return 'În termen';
+}
+
+const periodColors = {
+  'Expirat': 'bg-red-50 text-red-700',
+  'Expiră curând': 'bg-amber-50 text-amber-800',
+  'Viitor': 'bg-blue-50 text-blue-700',
+  'În termen': 'bg-emerald-50 text-emerald-700',
+  'Dată de verificat': 'bg-slate-100 text-slate-700',
+};
+
 interface ContractManagerProps {
   devices: MedicalDevice[];
   /** Facturile: pe fisa unui contract se vede ce a venit pe el si ce a ramas. */
@@ -187,6 +207,13 @@ const ContractManager: React.FC<ContractManagerProps> = ({ devices, invoices = [
     contracte.forEach(c => map.set(c.contractNumber, c));
     return Array.from(map.values());
   }, [devices, contracte]);
+
+  const [period, setPeriod] = useState('');
+  const [query, setQuery] = useState('');
+  const results = globalContracts.filter(c =>
+    (!period || contractPeriod(c) === period) &&
+    [c.contractNumber, c.provider, c.name].join(' ').toLowerCase().includes(query.trim().toLowerCase())
+  ).sort((a,b) => (a.endDate || '9999').localeCompare(b.endDate || '9999'));
 
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
     const { name, value } = e.target;
@@ -550,8 +577,21 @@ const ContractManager: React.FC<ContractManagerProps> = ({ devices, invoices = [
         </button>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {globalContracts.map(contract => (
+      <div className="flex flex-wrap gap-3 items-center p-4 bg-white border border-slate-200 rounded-2xl text-sm text-slate-700">
+        <input type="search" aria-label="Caută contract" placeholder="Număr, furnizor sau denumire" value={query}
+          onChange={e => setQuery(e.target.value)} className="min-w-0 flex-auto rounded-xl border border-slate-200 px-3 py-2.5" />
+        <select aria-label="Perioada contractului" className="max-w-full rounded-xl border border-slate-200 px-3 py-2.5"
+          value={period} onChange={e => setPeriod(e.target.value)}>
+          <option value="">Toate contractele</option>
+          {Object.keys(periodColors).map(label => <option key={label} value={label}>
+            {label}{label === 'Expiră curând' ? ' (≤ ' + PRAGURI.contract + ' zile)' : ''}
+          </option>)}
+        </select>
+        <span role="status">{results.length} din {globalContracts.length}</span>
+        {(query || period) && <button className="text-blue-700 font-semibold" onClick={() => {setQuery(''); setPeriod('')}}>Resetează</button>}
+      </div>
+      <div className="grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-3 gap-6">
+        {results.map(contract => (
           <div key={contract.contractNumber}
             onClick={() => setDeschis(contract.contractNumber)}
             role="button" tabIndex={0}
@@ -568,7 +608,7 @@ const ContractManager: React.FC<ContractManagerProps> = ({ devices, invoices = [
             */}
             <div className="flex flex-wrap justify-between items-start gap-3 mb-6">
               <div className="flex items-center gap-2 shrink-0">
-                <span className="px-3 py-1 bg-indigo-50 text-indigo-600 rounded-lg text-[10px] font-black uppercase tracking-wide">Contract Valid</span>
+                <span className={`px-3 py-1 rounded-lg text-xs font-bold ${periodColors[contractPeriod(contract)]}`}>{contractPeriod(contract)}</span>
                 {/* Se vede din lista care contracte au hartia scanata si care nu. */}
                 {pdfulContractului(contract) && (
                   <button onClick={e => { e.stopPropagation(); setVadPdf(pdfulContractului(contract)); }}
@@ -677,10 +717,10 @@ const ContractManager: React.FC<ContractManagerProps> = ({ devices, invoices = [
             })()}
           </div>
         ))}
-        {globalContracts.length === 0 && (
+        {results.length === 0 && (
           <div className="col-span-full py-20 text-center bg-white rounded-[3rem] border-4 border-dashed border-slate-50 flex flex-col items-center">
             <FileText className="w-16 h-16 text-slate-100 mb-4" />
-            <p className="text-slate-500 font-bold text-sm tracking-tight">Niciun contract activ</p>
+            <p className="text-slate-500 font-bold text-sm tracking-tight">Niciun contract găsit</p>
           </div>
         )}
       </div>

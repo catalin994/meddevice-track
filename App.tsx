@@ -1,3 +1,4 @@
+import { useInventory } from './components/useInventory';
 
 import React, { useState, useEffect, useMemo, useCallback, useRef, Suspense, lazy } from 'react';
 import { PanelLeft, LayoutDashboard, List, Menu, X, ShieldCheck, ClipboardCheck, Loader2, CheckSquare, Settings as SettingsIcon, CalendarRange, RefreshCw, Cloud, CloudOff, Database, AlertCircle, Zap, QrCode, ScanLine, Wallet, Search, LogOut, User, Plus, Sun, Moon } from 'lucide-react';
@@ -203,9 +204,7 @@ const App: React.FC = () => {
   // exists but this phone asks for its PIN first.
   const [authState, setAuthState] = useState<'checking' | 'anon' | 'locked' | 'ready'>('checking');
   const [currentUser, setCurrentUser] = useState<AppUser | null>(null);
-  const inventory = useState(new Set<string>());
-  const [, resetInventory] = inventory;
-  useEffect(() => resetInventory(new Set()), [currentUser?.id]);
+  const inventory = useInventory(currentUser?.id);
   const [lockedUser, setLockedUser] = useState<AppUser | null>(null);
   const [auditLog, setAuditLog] = useState<AuditEntry[]>([]);
   const [theme, setTheme] = useState<Theme>(getInitialTheme);

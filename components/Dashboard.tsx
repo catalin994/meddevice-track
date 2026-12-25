@@ -1,9 +1,11 @@
 
-import Operations, { type InventorySession } from './Operations';
+import Operations from './Operations';
+import type { InventorySession } from './useInventory';
 import type { UserRole } from '../types';
 import React, { useMemo, Suspense, lazy } from 'react';
 import { MedicalDevice, DeviceStatus, MedicalTask, TaskStatus, TaskPriority, DEVICE_STATUS_RO, TASK_PRIORITY_RO, TASK_STATUS_RO, Contract, Referat, ReferatStatus, REFERAT_STATUS_RO, FoundationDoc, referatTotal, normaliseDeviceStatus, AuditEntry } from '../types';
 import { Activity, AlertTriangle, CheckCircle, Wrench, CheckSquare, Clock, ShieldCheck, CalendarClock, FileSignature, PackagePlus, FolderOpen } from 'lucide-react';
+import { valabilitatea } from '../services/valabilitate';
 import { termeneleTuturor, termeneDeUrmarit, metrologieExpirata, metrologieNecunoscuta, areDovadaVerificarii, mentenantaNeconfirmata, Termen, FelTermen } from '../services/termene';
 import { situatiaHartiilor } from '../services/dosarAparat';
 
@@ -34,12 +36,7 @@ interface DashboardProps {
 }
 
 /** Cate zile mai sunt pana la o data, negativ daca a trecut. */
-const zilePanaLa = (data?: string): number | null => {
-  if (!data) return null;
-  const t = new Date(data).getTime();
-  if (Number.isNaN(t)) return null;
-  return Math.ceil((t - Date.now()) / 86400000);
-};
+const zilePanaLa = (data?: string) => valabilitatea(data?.slice(0,10))?.zile ?? null;
 
 const lei = (n: number) => n.toLocaleString('ro-RO', { maximumFractionDigits: 0 });
 
@@ -115,15 +112,11 @@ const Dashboard: React.FC<DashboardProps> = ({
    * insemne nimic.
    */
   const upcomingMaintenance = useMemo(() => {
-    const today = new Date();
-    const nextMonth = new Date();
-    nextMonth.setMonth(today.getMonth() + 1);
-    
     return devices
-      .filter(d => d.nextMaintenanceDate && areDovadaVerificarii(d))
+      .filter(d => d.status !== DeviceStatus.RETIRED && d.nextMaintenanceDate && areDovadaVerificarii(d))
       .map(d => ({
         ...d,
-        daysRemaining: Math.ceil((new Date(d.nextMaintenanceDate!).getTime() - today.getTime()) / (1000 * 60 * 60 * 24))
+        daysRemaining: zilePanaLa(d.nextMaintenanceDate) ?? Infinity
       }))
       .filter(d => d.daysRemaining <= 30 && d.daysRemaining >= -7) // Show up to 30 days in future and 7 days in past
       .sort((a, b) => a.daysRemaining - b.daysRemaining);
@@ -138,7 +131,7 @@ const Dashboard: React.FC<DashboardProps> = ({
    * numarat de fiecare data.
    */
   const contracte = useMemo(() => Array.from(new Map<string, Contract>(
-    [...contracteRegistru, ...devices.flatMap(d => d.contracts || [])]
+    [...devices.flatMap(d => d.contracts || []), ...contracteRegistru]
       .map(c => [c.contractNumber, c])).values()), [devices, contracteRegistru]);
   const alerts = useMemo(() => termeneDeUrmarit(termeneleTuturor(devices, canFinance ? contracte : [])),
     [devices, contracte, canFinance]);

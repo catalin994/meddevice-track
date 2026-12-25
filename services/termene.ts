@@ -1,4 +1,5 @@
-import { MedicalDevice, Contract } from '../types';
+import { valabilitatea } from './valabilitate';
+import type { MedicalDevice, Contract } from '../types';
 
 /**
  * Termenele care se apropie, toate la un loc.
@@ -89,7 +90,7 @@ export const ziuaCererii = (expirare: string, luni = LUNI_INAINTE_DE_CERERE): st
   const d = new Date(`${expirare}T00:00:00`);
   d.setMonth(d.getMonth() - luni);
   d.setDate(d.getDate() - 1);
-  return d.toISOString().split('T')[0];
+  return new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate())).toISOString().slice(0,10);
 };
 
 /**
@@ -110,7 +111,7 @@ export const areDovadaVerificarii = (d: MedicalDevice): boolean =>
   (d.files || []).some(f => f.type === 'service' || f.type === 'report');
 
 const zileP = (data: string, azi: Date): number =>
-  Math.ceil((new Date(`${data}T00:00:00`).getTime() - azi.getTime()) / 86400000);
+  valabilitatea(data.slice(0,10), azi)?.zile ?? Infinity;
 
 const valida = (d?: string): d is string => !!d && !Number.isNaN(Date.parse(d));
 
@@ -120,7 +121,7 @@ const valida = (d?: string): d is string => !!d && !Number.isNaN(Date.parse(d));
 export const termeneleTuturor = (
   devices: MedicalDevice[],
   contracte: Contract[] = [],
-  azi = new Date(new Date().toISOString().split('T')[0] + 'T00:00:00'),
+  azi = new Date(),
 ): Termen[] => {
   const out: Termen[] = [];
 
@@ -198,7 +199,7 @@ export const valabilitatePropusa = (dataVerificarii: string, luni = 12): string 
   const d = new Date(`${dataVerificarii}T00:00:00`);
   d.setMonth(d.getMonth() + luni);
   d.setDate(d.getDate() - 1);
-  return d.toISOString().split('T')[0];
+  return new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate())).toISOString().slice(0,10);
 };
 
 /**

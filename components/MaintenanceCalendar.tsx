@@ -75,7 +75,7 @@ const MaintenanceCalendar: React.FC<MaintenanceCalendarProps> = ({ devices, onRe
     return count;
   }, [byDate, year, month]);
 
-  const todayKey = toKey(today);
+  const todayKey = toKey(new Date(Date.UTC(today.getFullYear(), today.getMonth(), today.getDate())));
   const selectedDevices = selectedDay ? (byDate.get(selectedDay) || []) : [];
 
   return (

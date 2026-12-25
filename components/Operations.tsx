@@ -1,4 +1,5 @@
 import React, { lazy, Suspense, useMemo, useState } from 'react';
+import type { InventorySession } from './useInventory';
 import Portal from './Portal';
 import { Bell, ChartColumn, ScanLine, Gauge, ArrowUpRight, Download, CalendarDays } from 'lucide-react';
 import { MedicalDevice, DeviceStatus, DEVICE_STATUS_RO, ROLE_LABELS, UserRole } from '../types';
@@ -15,7 +16,7 @@ const field = 'rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm tex
 const action = 'rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold px-4 py-2.5 inline-flex items-center gap-2 disabled:opacity-50';
 const row = 'w-full text-left flex items-center justify-between gap-3 p-3 border-b border-slate-100 text-sm hover:bg-blue-50';
 
-export type InventorySession = [Set<string>, React.Dispatch<React.SetStateAction<Set<string>>>];
+
 interface Props {
   inventory: InventorySession;
   devices: MedicalDevice[];
@@ -35,7 +36,9 @@ export default function Operations({ inventory, devices, alerts, role, canFinanc
   const [dept, setDept] = useState('');
   const [status, setStatus] = useState('');
   const [scanner, scan] = useState(false);
-  const [checked, setChecked] = inventory;
+  const {checked, update, saved} = inventory;
+  const [manual, setManual] = useState('');
+  const scanTime = (id: string) => new Date(checked.get(id)!).toLocaleString('ro-RO');
   const [message, notify] = useState('');
   const [showDone, toggleDone] = useState(false);
   const [withSerial, includeSerial] = useState(false);
@@ -50,29 +53,31 @@ export default function Operations({ inventory, devices, alerts, role, canFinanc
   const report = tab === 2 ? active.filter(d => checked.has(d.id) === showDone)
     : scope.filter(d => !status || d.status === status);
 
-  function mark(raw: string) {
+  function mark(raw: string, typed = false) {
     scan(false);
     const key = raw.trim().toLowerCase();
-    const exact = devices.find(d => String(d.id) === raw.trim());
+    const exact = !typed && devices.find(d => String(d.id) === raw.trim());
     const found = exact ? [exact] : devices.filter(d => key &&
-      [d.id, d.serialNumber].some(v => String(v || '').trim().toLowerCase() === key));
+      [d.id, d.serialNumber, ...(typed ? [d.inventoryNumber] : [])].some(v => String(v || '').trim().toLowerCase() === key));
     if (found.length !== 1) return notify(found.length ? 'Cod ambiguu. Verifică seria.' : 'Cod necunoscut.');
     const d = found[0];
     if (!active.includes(d)) return notify('Aparatul este casat sau aparține altei secții.');
     notify(d.name + (checked.has(d.id) ? ' · deja scanat' : ' · verificat'));
-    setChecked(prev => new Set(prev).add(d.id));
+    if (!checked.has(d.id)) update(new Map(checked).set(d.id, Date.now()));
+    setManual('');
   }
 
   async function download() {
     setError('');
     const title = tab === 2 ? (showDone ? 'Verificate' : 'Neverificate') : 'Inventar';
-    const headers = ['Aparat', 'Nr. inventar', 'Departament', 'Stare', ...(withSerial ? ['Serie'] : [])];
+    const timestamp = tab === 2 && showDone;
+    const headers = ['Aparat', 'Nr. inventar', 'Departament', 'Stare', ...(withSerial ? ['Serie'] : []), ...(timestamp ? ['Verificat la'] : [])];
     try {
       await scrieTabel({ fisier: title, foaie: title, titlu: title,
         subtitlu: [dept || 'Toate secțiile', new Date().toLocaleString('ro-RO')].join(' · '),
         coloane: headers.map(cap => ({ cap, latime: cap === 'Aparat' ? 42 : 26 })),
         randuri: report.map(d => [d.name, d.inventoryNumber || '', d.department || '', DEVICE_STATUS_RO[d.status] || d.status,
-          ...(withSerial ? [d.serialNumber || ''] : [])]) });
+          ...(withSerial ? [d.serialNumber || ''] : []), ...(timestamp ? [scanTime(d.id)] : [])]) });
     } catch { setError('Exportul a eșuat. Încearcă din nou.'); }
   }
 
@@ -134,14 +139,21 @@ export default function Operations({ inventory, devices, alerts, role, canFinanc
       {error && <p role="alert">{error}</p>}
       {tab === 1 && <p>Scor orientativ pentru planificare, fără valoare clinică. Defect +40, mentenanță documentată restantă +30, reparații +5 fiecare (max. 20), vechime de la achiziție ≥10 ani +10. Datele lipsă nu adaugă puncte.</p>}
       {tab === 2 && <>
-        <p>Verificate {done} din {active.length} · Aparatele casate sunt excluse. Scanările se pierd la reîncărcare sau deconectare. Exportă lista înainte de a pleca.</p>
+        <p>Verificate {done} din {active.length} · Aparatele casate sunt excluse.</p>
+        {saved ? <p>Progres salvat în acest browser pentru contul tău. Reia inventarierea pentru a începe o rundă nouă.</p>
+          : <p role="alert">Salvarea locală nu este confirmată. Exportă lista înainte să închizi aplicația.</p>}
+        <form className="flex flex-wrap gap-2" onSubmit={e => {e.preventDefault(); mark(manual, true);}}>
+          <input className={field} aria-label="Serie sau număr de inventar" placeholder="Serie sau nr. inventar"
+            value={manual} onChange={e => setManual(e.target.value)} />
+          <button className={action} disabled={!manual.trim()}>Confirmă manual</button>
+        </form>
         <progress className="w-full accent-blue-600" value={done} max={active.length || 1}/>
         <div className="flex flex-wrap gap-3 items-center">
           <select aria-label="Rezultat inventariere" className={field} value={Number(showDone)} onChange={e => toggleDone(e.target.value === '1')}>
             <option value="0">Neverificate</option><option value="1">Verificate</option>
           </select>
           <button disabled={!checked.size} className="underline" onClick={() => {
-            if (confirm('Ștergi scanările din toate secțiile?')) { setChecked(new Set()); notify(''); }
+            if (confirm('Ștergi scanările din toate secțiile?')) { update(new Map()); notify(''); }
           }}>Reia inventarierea</button>
           <span role="status">{message}</span>
         </div>
@@ -156,7 +168,17 @@ export default function Operations({ inventory, devices, alerts, role, canFinanc
           <span><b>{d.name} · {d.inventoryNumber || d.serialNumber}</b><br/>{reasons.join(' · ') || 'Fără factori înregistrați'}</span>
           <b className="text-blue-700 shrink-0">{score} / 100</b>
         </button>)}
-        {tab >= 2 && report.map(d => <div key={d.id} className={row}><span>{d.name} · {d.inventoryNumber} {withSerial && d.serialNumber}</span><span>{d.department}</span></div>)}
+        {tab >= 2 && report.map(d => <div key={d.id} className={row}><span>{d.name} · {d.inventoryNumber} {withSerial && d.serialNumber}</span><span>{d.department}</span>
+          {tab === 2 && showDone && <div className="text-right text-xs">
+            {scanTime(d.id)}
+            <button className="block ml-auto mt-1 text-blue-700 underline" onClick={() => {
+              const next = new Map(checked);
+              next.delete(d.id);
+              update(next);
+              notify(d.name + ' · verificare anulată');
+            }}>Anulează verificarea</button>
+          </div>}
+        </div>)}
         {!(tab === 0 ? filtered : tab === 1 ? ranked : report).length && <p>Niciun rezultat pentru selecția curentă.</p>}
       </div>
     </div>}
