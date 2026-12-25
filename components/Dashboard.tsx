@@ -1,4 +1,6 @@
 
+import Operations, { type InventorySession } from './Operations';
+import type { UserRole } from '../types';
 import React, { useMemo, Suspense, lazy } from 'react';
 import { MedicalDevice, DeviceStatus, MedicalTask, TaskStatus, TaskPriority, DEVICE_STATUS_RO, TASK_PRIORITY_RO, TASK_STATUS_RO, Contract, Referat, ReferatStatus, REFERAT_STATUS_RO, FoundationDoc, referatTotal, normaliseDeviceStatus, AuditEntry } from '../types';
 import { Activity, AlertTriangle, CheckCircle, Wrench, CheckSquare, Clock, ShieldCheck, CalendarClock, FileSignature, PackagePlus, FolderOpen } from 'lucide-react';
@@ -9,6 +11,9 @@ const DashboardCharts = lazy(() => import('./DashboardCharts'));
 const SituatieBuletine = lazy(() => import('./SituatieBuletine'));
 
 interface DashboardProps {
+  inventory: InventorySession;
+  role?: UserRole;
+  onNavigate?: (view: 'INVENTORY' | 'PLANNER' | 'CONTROL') => void;
   devices: MedicalDevice[];
   tasks: MedicalTask[];
   /** Referatele de necesitate, pentru starea lor pe Panou. */
@@ -25,7 +30,7 @@ interface DashboardProps {
   /** Ducerea la lista intreaga de tichete, cand cele de pe Panou nu ajung. */
   onOpenTasks?: () => void;
   /** Ducerea in Financiar, la referate sau la contracte. */
-  onOpenFinance?: (tab: 'REFERATE' | 'CONTRACTS') => void;
+  onOpenFinance?: (tab: 'REFERATE' | 'CONTRACTS' | 'BUDGET') => void;
 }
 
 /** Cate zile mai sunt pana la o data, negativ daca a trecut. */
@@ -63,7 +68,7 @@ const TICHETE_PE_PANOU = 8;
 
 const Dashboard: React.FC<DashboardProps> = ({
   devices, tasks, referate = [], contracteRegistru = [], foundationDocs = [], canFinance = false,
-  auditEntries = [], onSelectDevice, onOpenTasks, onOpenFinance,
+  inventory, role, onNavigate, auditEntries = [], onSelectDevice, onOpenTasks, onOpenFinance,
 }) => {
   
   const statusData = useMemo(() => {
@@ -135,10 +140,12 @@ const Dashboard: React.FC<DashboardProps> = ({
   const contracte = useMemo(() => Array.from(new Map<string, Contract>(
     [...contracteRegistru, ...devices.flatMap(d => d.contracts || [])]
       .map(c => [c.contractNumber, c])).values()), [devices, contracteRegistru]);
+  const alerts = useMemo(() => termeneDeUrmarit(termeneleTuturor(devices, canFinance ? contracte : [])),
+    [devices, contracte, canFinance]);
   const termene = useMemo(
-    () => termeneDeUrmarit(termeneleTuturor(devices, contracte))
+    () => alerts
       .filter(t => t.fel !== 'mentenanta' && t.fel !== 'metrologie' && t.fel !== 'cerere'),
-    [devices, contracte]);
+    [alerts]);
   const metrologieRea = useMemo(() => metrologieExpirata(devices), [devices]);
   const metrologieGoala = useMemo(() => metrologieNecunoscuta(devices), [devices]);
 
@@ -252,33 +259,34 @@ const Dashboard: React.FC<DashboardProps> = ({
     [devices, referate, foundationDocs]);
 
   return (
-    <div className="space-y-8 animate-slide-up">
+    <div className="space-y-5 animate-slide-up">
+      <Operations {...{inventory, devices, alerts, role, canFinance, onSelectDevice, onNavigate, onOpenFinance, onOpenTasks}} />
       {/*
         Sase cifre, sase coloane pe ecran lat. Erau cinci, si a sasea ramanea
         singura pe un rand nou — un cartonas orfan cat un sfert de ecran. Pe
         telefon stau doua pe rand: una sub alta insemna sase ecrane de derulat
         pana la primul lucru care cere ceva de facut.
       */}
-      <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3 sm:gap-4">
+      <div className="grid grid-cols-2 md:grid-cols-3 2xl:grid-cols-6 gap-3 sm:gap-4">
         <StatCard
-          title="Total Echipamente" value={devices.length}
+          title="Total echipamente" value={devices.length}
           icon={<Activity className="w-5 h-5" />} color="text-blue-600" bgColor="bg-blue-50"
           note={sectii === 1 ? 'o sectie' : `${sectii} sectii`} tone="neutral"
         />
         <StatCard
-          title="Defectiuni Critice" value={defecte}
+          title="Aparate defecte" value={defecte}
           icon={<AlertTriangle className="w-5 h-5" />} color="text-red-700" bgColor="bg-red-50"
           note={defecte === 0 ? 'Niciuna' : defecte === 1 ? 'Necesita interventie' : 'Necesita interventii'}
           tone={defecte === 0 ? 'ok' : 'alert'}
         />
         <StatCard
-          title="Tichete Active" value={pendingTasks}
+          title="Tichete active" value={pendingTasks}
           icon={<CheckSquare className="w-5 h-5" />} color="text-indigo-600" bgColor="bg-indigo-50"
           note={pendingTasks === 0 ? 'Niciunul deschis' : 'In lucru'}
           tone={pendingTasks === 0 ? 'ok' : 'neutral'}
         />
         <StatCard
-          title="Interventii Urgente" value={criticalTasks}
+          title="Intervenții urgente" value={criticalTasks}
           icon={<AlertTriangle className="w-5 h-5" />} color="text-orange-700" bgColor="bg-orange-50"
           note={criticalTasks === 0 ? 'Niciuna' : 'Imediat'}
           tone={criticalTasks === 0 ? 'ok' : 'alert'}
@@ -286,7 +294,7 @@ const Dashboard: React.FC<DashboardProps> = ({
         {/* Cand nu e nimic de facut in 30 de zile, dar sunt aparate care asteapta
             raportul de service, cifra spune asta in loc sa spuna "e liniste". */}
         <StatCard
-          title="Mentenante Programate" value={upcomingMaintenance.length}
+          title="Mentenanțe programate" value={upcomingMaintenance.length}
           icon={<Wrench className="w-5 h-5" />} color="text-amber-700" bgColor="bg-amber-50"
           note={upcomingMaintenance.length === 0
                   ? (neconfirmate.length
@@ -302,7 +310,7 @@ const Dashboard: React.FC<DashboardProps> = ({
           voie sa fie folosit, si asta nu se vede din nimic altceva de pe ecran.
         */}
         <StatCard
-          title="Metrologie Expirata" value={metrologieRea.length}
+          title="Metrologie expirată" value={metrologieRea.length}
           icon={<ShieldCheck className="w-5 h-5" />} color="text-red-700" bgColor="bg-red-50"
           note={metrologieRea.length === 0
             ? (metrologieGoala.length ? `${metrologieGoala.length} fara buletin trecut` : 'Toate valabile')
@@ -912,8 +920,8 @@ const Dashboard: React.FC<DashboardProps> = ({
 /**
  * The badge says what the number means, and changes when the number does.
  *
- * It used to be a fixed string per card, so "Defectiuni Critice: 0" wore a red
- * "Risc ridicat" and "Interventii Urgente: 0" an orange "Imediat". A hospital
+ * It used to be a fixed string per card, so "Aparate defecte: 0" wore a red
+ * "Risc ridicat" and "Intervenții urgente: 0" an orange "Imediat". A hospital
  * with nothing wrong opened the app to a wall of alarm, which is the fastest
  * way to teach people to stop reading the colours. The first card was worse
  * still: "+2.4%" was written into the source, computed from nothing.
@@ -929,8 +937,8 @@ const StatCard = React.memo(({ title, value, icon, note, tone, color, bgColor }:
   title: string; value: number; icon: React.ReactNode;
   note: string; tone: keyof typeof TONES; color: string; bgColor: string;
 }) => (
-  <div className="hardware-card p-4 sm:p-5 rounded-[1.5rem] sm:rounded-[2rem] group hover:border-blue-200 transition-colors">
-    <div className="flex items-start justify-between gap-2 mb-3">
+  <div className="hardware-card min-w-0 p-3 sm:p-4 rounded-2xl group hover:border-blue-200 transition-colors">
+    <div className="flex flex-wrap items-start justify-between gap-2 mb-3">
       <div className={`p-2.5 rounded-xl transition-transform group-hover:scale-110 shrink-0 ${bgColor} ${color}`}>
         {icon}
       </div>

@@ -45,7 +45,13 @@ const FilterSelect = React.memo(({ label, value, onChange, options, labelFor }: 
  * a device and back would drop you at the top of page 1 with the filters reset.
  * Kept in module scope (not storage) so it lasts the session and no more.
  */
+const sortOptions = {
+  original: 'Ordine inițială', name: 'Nume A–Z', department: 'Departament', inventoryNumber: 'Nr. inventar'
+};
+type SortKey = keyof typeof sortOptions;
+const collator = new Intl.Collator('ro', { numeric: true, sensitivity: 'base' });
 const listState = {
+  sort: 'original' as SortKey,
   search: '',
   status: 'ALL' as DeviceStatus | 'ALL',
   dept: 'ALL' as string,
@@ -1159,11 +1165,22 @@ const DeviceList = React.memo<DeviceListProps>(({ devices, onSelectDevice, onUpd
   );
   // The four dropdowns take most of a phone screen, so they collapse behind a
   // toggle — opened automatically when a filter is already applied.
-  const activeFilterCount =
-    (filterDept !== 'ALL' ? 1 : 0) + (filterCategory !== 'ALL' ? 1 : 0) +
-    (filterStatus !== 'ALL' ? 1 : 0) + (filterTag !== 'ALL' ? 1 : 0) +
-    (filterMetrologie !== 'ALL' ? 1 : 0) +
-    (filterLicitatie !== 'ALL' ? 1 : 0);
+  const [sort, setSort] = useState(listState.sort);
+  const filters = [
+    { label: 'Departament', value: filterDept, clear: () => setFilterDept('ALL') },
+    { label: 'Categorie', value: filterCategory, clear: () => setFilterCategory('ALL') },
+    { label: 'Status', value: filterStatus, text: filterStatus === 'ALL' ? '' : DEVICE_STATUS_RO[filterStatus], clear: () => setFilterStatus('ALL') },
+    { label: 'Etichetă', value: filterTag, clear: () => setFilterTag('ALL') },
+    { label: 'Metrologie', value: filterMetrologie, text: FILTRE_METROLOGIE.find(f => f.id === filterMetrologie)?.text, clear: () => setFilterMetrologie('ALL') },
+    { label: 'Licitație service', value: filterLicitatie, text: 'De introdus', clear: () => setFilterLicitatie('ALL') },
+  ].filter(f => f.value !== 'ALL');
+  const activeFilterCount = filters.length;
+  const resetFilters = () => {
+    filters.forEach(f => f.clear());
+    setLocalSearch('');
+    setDebouncedSearch('');
+    setPage(1);
+  };
   const [showFilters, setShowFilters] = useState(() => activeFilterCount > 0);
 
   // A placeholder can't be shortened with CSS, so track the breakpoint itself
@@ -1220,7 +1237,7 @@ const DeviceList = React.memo<DeviceListProps>(({ devices, onSelectDevice, onUpd
 
   const effectiveSearch = (debouncedSearch || externalSearch).toLowerCase().trim();
 
-  const filteredDevices = useMemo(() => {
+  const matches = useMemo(() => {
     if (!devices) return [];
     return devices.filter(d => {
       const name = (d.name || '').toLowerCase();
@@ -1280,6 +1297,16 @@ const DeviceList = React.memo<DeviceListProps>(({ devices, onSelectDevice, onUpd
     });
   }, [devices, effectiveSearch, filterStatus, filterDept, filterCategory, filterTag, filterMetrologie, filterLicitatie]);
 
+  const filteredDevices = useMemo(() => {
+    if (sort === 'original') return matches;
+    return [...matches].sort((a, b) => {
+      const left = String(a[sort] ?? '').trim();
+      const right = String(b[sort] ?? '').trim();
+      return Number(!left) - Number(!right) || collator.compare(left, right)
+        || collator.compare(a.name, b.name);
+    });
+  }, [matches, sort]);
+
   const pageCount = Math.max(1, Math.ceil(filteredDevices.length / pageSize));
 
   // A narrowed filter can leave the current page past the end of the results
@@ -1293,7 +1320,7 @@ const DeviceList = React.memo<DeviceListProps>(({ devices, onSelectDevice, onUpd
   useEffect(() => {
     if (!filtersSettled.current) { filtersSettled.current = true; return; }
     setPage(1);
-  }, [effectiveSearch, filterStatus, filterDept, filterCategory, filterTag]);
+  }, [effectiveSearch, filterStatus, filterDept, filterCategory, filterTag, filterMetrologie, filterLicitatie, sort]);
 
   useEffect(() => {
     listState.search = localSearch;
@@ -1303,8 +1330,9 @@ const DeviceList = React.memo<DeviceListProps>(({ devices, onSelectDevice, onUpd
     listState.tag = filterTag;
     listState.metrologie = filterMetrologie;
     listState.licitatie = filterLicitatie;
+    listState.sort = sort;
     listState.page = page;
-  }, [localSearch, filterStatus, filterDept, filterCategory, filterTag, page]);
+  }, [localSearch, filterStatus, filterDept, filterCategory, filterTag, filterMetrologie, filterLicitatie, sort, page]);
 
   const pageDevices = useMemo(
     () => filteredDevices.slice((page - 1) * pageSize, page * pageSize),
@@ -1478,6 +1506,7 @@ const DeviceList = React.memo<DeviceListProps>(({ devices, onSelectDevice, onUpd
             <Search className={`absolute left-3.5 sm:left-5 top-1/2 -translate-y-1/2 w-4 h-4 sm:w-5 sm:h-5 transition-colors ${effectiveSearch ? 'text-blue-600' : 'text-slate-500'}`} />
             <input 
               type="text"
+              aria-label="Caută în registru"
               placeholder={isNarrow ? 'Cauta dispozitiv...' : 'Cauta dupa nume, serie, numar de inventar, model sau producator...'}
               className="w-full pl-10 sm:pl-14 pr-3 sm:pr-6 py-3 sm:py-4 bg-slate-50 border-2 border-slate-200 focus:border-blue-500 focus:bg-white rounded-xl sm:rounded-2xl text-sm font-bold focus:outline-none transition-all shadow-inner"
               value={localSearch}
@@ -1488,7 +1517,7 @@ const DeviceList = React.memo<DeviceListProps>(({ devices, onSelectDevice, onUpd
             onClick={() => setShowFilters(f => !f)}
             className={`sm:hidden relative shrink-0 p-3 rounded-xl border-2 transition-colors ${showFilters || activeFilterCount > 0 ? 'bg-blue-600 border-blue-600 text-white' : 'bg-slate-50 border-slate-200 text-slate-500'}`}
             title="Filtre"
-           aria-label="Filtre">
+           aria-expanded={showFilters} aria-label="Filtre">
             <SlidersHorizontal className="w-5 h-5" />
             {activeFilterCount > 0 && (
               <span className="absolute -top-1 -right-1 min-w-[1.1rem] h-[1.1rem] px-1 bg-slate-900 text-white text-[10px] font-black rounded-full flex items-center justify-center">
@@ -1497,10 +1526,10 @@ const DeviceList = React.memo<DeviceListProps>(({ devices, onSelectDevice, onUpd
             )}
           </button>
           <button
-            onClick={() => { setLocalSearch(''); setFilterStatus('ALL'); setFilterDept('ALL'); setFilterCategory('ALL'); setFilterTag('ALL'); }}
+            onClick={resetFilters}
             className="shrink-0 p-3 sm:px-4 sm:py-4 bg-slate-50 border-2 border-slate-200 text-slate-500 rounded-xl sm:rounded-2xl hover:text-blue-600 hover:bg-blue-50 hover:border-blue-200 transition-all flex items-center justify-center"
-            title="Reseteaza filtrele"
-           aria-label="Reseteaza filtrele">
+            title="Resetează filtrele"
+           aria-label="Resetează filtrele">
             <RotateCcw className="w-5 h-5" />
           </button>
         </div>
@@ -1543,6 +1572,18 @@ const DeviceList = React.memo<DeviceListProps>(({ devices, onSelectDevice, onUpd
             <FilterSelect label="Eticheta" value={filterTag} onChange={setFilterTag} options={allTags} />
           )}
         </div>
+        {activeFilterCount > 0 && (
+          <div className="flex flex-wrap gap-2" role="group" aria-label="Filtre active">
+            {filters.map(f => (
+              <button key={f.label} onClick={f.clear}
+                aria-label={`Elimină filtrul ${f.label} – ${f.text || f.value}`}
+                className="inline-flex max-w-full items-center gap-2 bg-blue-50 text-blue-800 rounded-xl px-3 py-2 text-xs font-semibold hover:bg-blue-100">
+                <span className="truncate">{f.label} · {f.text || f.value}</span>
+                <X size={15} className="shrink-0" />
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
       <div className="space-y-4">
@@ -1555,10 +1596,16 @@ const DeviceList = React.memo<DeviceListProps>(({ devices, onSelectDevice, onUpd
             telefon pentru un singur numar.
           */}
           <div className="flex items-center gap-3 flex-wrap">
-            <span className="text-[13px] font-semibold text-slate-600">
+            <span role="status" className="text-[13px] font-semibold text-slate-600">
               <span className="font-bold text-slate-900 tabular-nums">{filteredDevices.length}</span>
-              {filteredDevices.length === 1 ? ' dispozitiv' : ' dispozitive'}
+              {filteredDevices.length !== devices.length && ` din ${devices.length}`}
+              {devices.length === 1 ? ' dispozitiv' : ' dispozitive'}
             </span>
+            <select aria-label="Sortare dispozitive" value={sort}
+              onChange={e => setSort(e.target.value as SortKey)}
+              className="rounded-xl border border-slate-200 bg-slate-50 text-slate-700 px-3 py-2 text-xs font-semibold">
+              {Object.entries(sortOptions).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+            </select>
             <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-xl">
               <button
                 onClick={() => changeViewMode('cards')}
@@ -1751,17 +1798,29 @@ const DeviceList = React.memo<DeviceListProps>(({ devices, onSelectDevice, onUpd
           )}
 
           {filteredDevices.length === 0 && (
-            <div className="hardware-card py-32 text-center rounded-[2rem]">
+            <div className="hardware-card px-4 py-12 text-center rounded-[2rem]">
               <div className="w-20 h-20 bg-slate-50 rounded-full flex items-center justify-center mx-auto mb-6 border border-slate-100">
                 <Box className="w-10 h-10 text-slate-200" />
               </div>
-              <p className="tech-label mb-8 text-slate-500">Niciun dispozitiv gasit in registru</p>
+              {devices.length > 0 ? (
+                <>
+                  <p className="font-bold text-slate-900">Niciun dispozitiv nu corespunde criteriilor</p>
+                  <p className="mt-2 mb-5 text-sm text-slate-600">Verifică termenul căutat sau elimină un filtru.</p>
+                  <button onClick={resetFilters} className="bg-blue-600 hover:bg-blue-700 text-white rounded-xl px-5 py-3 text-sm font-semibold">
+                    Arată toate dispozitivele
+                  </button>
+                </>
+              ) : (
+                <>
+              <p className="tech-label mb-8 text-slate-500">Registrul este gol</p>
               <button
                 onClick={onAddDevice}
                 className="px-10 py-4 bg-slate-900 text-white rounded-2xl font-black text-[10px] uppercase tracking-wide shadow-xl hover:bg-blue-600 transition flex items-center gap-3 mx-auto active:scale-95"
               >
-                <Plus className="w-5 h-5" /> Inregistreaza Dispozitiv
+                <Plus className="w-5 h-5" /> Înregistrează dispozitiv
               </button>
+                </>
+              )}
             </div>
           )}
         </div>

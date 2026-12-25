@@ -1,0 +1,165 @@
+import React, { lazy, Suspense, useMemo, useState } from 'react';
+import Portal from './Portal';
+import { Bell, ChartColumn, ScanLine, Gauge, ArrowUpRight, Download, CalendarDays } from 'lucide-react';
+import { MedicalDevice, DeviceStatus, DEVICE_STATUS_RO, ROLE_LABELS, UserRole } from '../types';
+import { Termen, ETICHETE } from '../services/termene';
+import { servicePriority } from '../services/priority';
+import { scrieTabel } from '../services/exportExcel';
+
+const Scanner = lazy(() => import('./QRScanner'));
+const tabs = [
+  { title: 'Alerte', icon: Bell }, { title: 'Priorități service', icon: Gauge },
+  { title: 'Inventariere QR', icon: ScanLine }, { title: 'Rapoarte', icon: ChartColumn }
+];
+const field = 'rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800 max-w-full';
+const action = 'rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold px-4 py-2.5 inline-flex items-center gap-2 disabled:opacity-50';
+const row = 'w-full text-left flex items-center justify-between gap-3 p-3 border-b border-slate-100 text-sm hover:bg-blue-50';
+
+export type InventorySession = [Set<string>, React.Dispatch<React.SetStateAction<Set<string>>>];
+interface Props {
+  inventory: InventorySession;
+  devices: MedicalDevice[];
+  alerts: Termen[];
+  role?: UserRole;
+  canFinance: boolean;
+  onSelectDevice?: (id: string) => void;
+  onNavigate?: (view: 'INVENTORY' | 'PLANNER' | 'CONTROL') => void;
+  onOpenFinance?: (tab: 'BUDGET' | 'CONTRACTS') => void;
+  onOpenTasks?: () => void;
+}
+
+export default function Operations({ inventory, devices, alerts, role, canFinance, onSelectDevice, onNavigate, onOpenFinance, onOpenTasks }: Props) {
+  const [tab, select] = useState(-1);
+  const [kind, setKind] = useState('');
+  const [late, setLate] = useState(false);
+  const [dept, setDept] = useState('');
+  const [status, setStatus] = useState('');
+  const [scanner, scan] = useState(false);
+  const [checked, setChecked] = inventory;
+  const [message, notify] = useState('');
+  const [showDone, toggleDone] = useState(false);
+  const [withSerial, includeSerial] = useState(false);
+  const [error, setError] = useState('');
+  const overdue = alerts.filter(t => t.zile < 0).length;
+  const filtered = alerts.filter(t => (!kind || kind === t.fel) && (!late || t.zile < 0));
+  const scope = useMemo(() => devices.filter(d => !dept || d.department === dept), [devices, dept]);
+  const active = useMemo(() => scope.filter(d => d.status !== DeviceStatus.RETIRED), [scope]);
+  const ranked = useMemo(() => tab === 1 ? active.map(d => ({ d, ...servicePriority(d) }))
+    .sort((a,b) => b.score - a.score) : [], [active, tab]);
+  const done = active.filter(d => checked.has(d.id)).length;
+  const report = tab === 2 ? active.filter(d => checked.has(d.id) === showDone)
+    : scope.filter(d => !status || d.status === status);
+
+  function mark(raw: string) {
+    scan(false);
+    const key = raw.trim().toLowerCase();
+    const exact = devices.find(d => String(d.id) === raw.trim());
+    const found = exact ? [exact] : devices.filter(d => key &&
+      [d.id, d.serialNumber].some(v => String(v || '').trim().toLowerCase() === key));
+    if (found.length !== 1) return notify(found.length ? 'Cod ambiguu. Verifică seria.' : 'Cod necunoscut.');
+    const d = found[0];
+    if (!active.includes(d)) return notify('Aparatul este casat sau aparține altei secții.');
+    notify(d.name + (checked.has(d.id) ? ' · deja scanat' : ' · verificat'));
+    setChecked(prev => new Set(prev).add(d.id));
+  }
+
+  async function download() {
+    setError('');
+    const title = tab === 2 ? (showDone ? 'Verificate' : 'Neverificate') : 'Inventar';
+    const headers = ['Aparat', 'Nr. inventar', 'Departament', 'Stare', ...(withSerial ? ['Serie'] : [])];
+    try {
+      await scrieTabel({ fisier: title, foaie: title, titlu: title,
+        subtitlu: [dept || 'Toate secțiile', new Date().toLocaleString('ro-RO')].join(' · '),
+        coloane: headers.map(cap => ({ cap, latime: cap === 'Aparat' ? 42 : 26 })),
+        randuri: report.map(d => [d.name, d.inventoryNumber || '', d.department || '', DEVICE_STATUS_RO[d.status] || d.status,
+          ...(withSerial ? [d.serialNumber || ''] : [])]) });
+    } catch { setError('Exportul a eșuat. Încearcă din nou.'); }
+  }
+
+  return <section className="hardware-card rounded-2xl overflow-hidden">
+    <div className="bg-gradient-to-r from-slate-950 via-blue-950 to-blue-800 text-white p-5 sm:p-6 flex flex-wrap items-center justify-between gap-4">
+      <div>
+        <div className="flex items-center gap-2 text-xs font-medium text-blue-100">
+          <CalendarDays size={15}/>{new Date().toLocaleDateString('ro-RO',{weekday:'long', day:'numeric', month:'long'})}
+          {role && ' · ' + ROLE_LABELS[role]}
+        </div>
+        <h2 className="text-2xl font-bold tracking-tight mt-2">Situația echipamentelor</h2>
+        <button onClick={() => {select(0); setLate(true); setKind('');}}
+          className="text-sm text-blue-100 mt-1 hover:underline">
+          {overdue ? overdue + (overdue === 1 ? ' termen depășit' : ' termene depășite') : 'Niciun termen depășit în alerte'}
+        </button>
+      </div>
+      <div className="flex flex-wrap gap-2 text-sm font-semibold">
+        <button className="bg-white/10 border border-white/25 rounded-xl px-4 py-2.5 hover:bg-white/20"
+          onClick={() => onNavigate?.('INVENTORY')}>Inventar</button>
+        <button className="bg-white text-blue-900 rounded-xl px-4 py-2.5 inline-flex items-center gap-2"
+          onClick={() => role === 'CONTABIL' && canFinance ? onOpenFinance?.('BUDGET') :
+            role === 'TEHNICIAN' ? onOpenTasks?.() : onNavigate?.('PLANNER')}>
+          {role === 'CONTABIL' && canFinance ? 'Buget' : role === 'TEHNICIAN' ? 'Tichete service' : 'Calendar mentenanță'}
+          <ArrowUpRight size={16}/>
+        </button>
+      </div>
+    </div>
+    <div className="grid grid-cols-2 md:grid-cols-4 gap-1 p-2">
+      {tabs.map(({ title, icon: Icon }, i) => <button key={title} aria-expanded={tab === i}
+        onClick={() => {select(tab === i ? -1 : i); setError('');}}
+        className={'flex items-center justify-center gap-2 rounded-xl py-3 px-1 text-xs sm:text-sm font-semibold hover:bg-blue-50 ' +
+          (tab === i ? 'bg-blue-50 text-blue-700' : 'text-slate-700')}>
+        <Icon size={17} className="text-blue-600 shrink-0"/>{title}
+        {i === 0 && <span className="bg-blue-100 text-blue-800 px-2 rounded-full">{alerts.length}</span>}
+      </button>)}
+    </div>
+    {tab >= 0 && <div className="border-t border-slate-200 p-4 space-y-3 text-sm text-slate-700">
+      <div className="flex flex-wrap gap-3 items-center">
+        {tab === 0 ? <>
+          <select className={field} aria-label="Tip alertă" value={kind} onChange={e => setKind(e.target.value)}>
+            <option value="">Toate termenele</option>
+            {Object.entries(ETICHETE).filter(([k]) => canFinance || k !== 'contract').map(([k,v]) => <option key={k} value={k}>{v}</option>)}
+          </select>
+          <label><input type="checkbox" checked={late} onChange={e => setLate(e.target.checked)}/> Doar depășite</label>
+        </> : <select className={field} aria-label="Secție" value={dept} onChange={e => {setDept(e.target.value); notify('');}}>
+          <option value="">Toate secțiile</option>
+          {[...new Set(devices.map(d => d.department).filter(Boolean))].sort().map(v => <option key={v}>{v}</option>)}
+        </select>}
+        {tab === 2 && <button className={action} disabled={!active.length} onClick={() => scan(true)}><ScanLine size={16}/> Scanează QR</button>}
+        {tab === 3 && <select className={field} aria-label="Stare aparat" value={status} onChange={e => setStatus(e.target.value)}>
+          <option value="">Toate stările</option>
+          {Object.values(DeviceStatus).map(v => <option key={v} value={v}>{DEVICE_STATUS_RO[v]}</option>)}
+        </select>}
+        {tab >= 2 && <>
+          <label><input type="checkbox" checked={withSerial} onChange={e => includeSerial(e.target.checked)}/> Include seria</label>
+          <button disabled={!report.length} className={action} onClick={download}><Download size={16}/> Excel ({report.length})</button>
+        </>}
+      </div>
+      {error && <p role="alert">{error}</p>}
+      {tab === 1 && <p>Scor orientativ pentru planificare, fără valoare clinică. Defect +40, mentenanță documentată restantă +30, reparații +5 fiecare (max. 20), vechime de la achiziție ≥10 ani +10. Datele lipsă nu adaugă puncte.</p>}
+      {tab === 2 && <>
+        <p>Verificate {done} din {active.length} · Aparatele casate sunt excluse. Scanările se pierd la reîncărcare sau deconectare. Exportă lista înainte de a pleca.</p>
+        <progress className="w-full accent-blue-600" value={done} max={active.length || 1}/>
+        <div className="flex flex-wrap gap-3 items-center">
+          <select aria-label="Rezultat inventariere" className={field} value={Number(showDone)} onChange={e => toggleDone(e.target.value === '1')}>
+            <option value="0">Neverificate</option><option value="1">Verificate</option>
+          </select>
+          <button disabled={!checked.size} className="underline" onClick={() => {
+            if (confirm('Ștergi scanările din toate secțiile?')) { setChecked(new Set()); notify(''); }
+          }}>Reia inventarierea</button>
+          <span role="status">{message}</span>
+        </div>
+      </>}
+      <div className="max-h-80 overflow-y-auto [overflow-wrap:anywhere]">
+        {tab === 0 && filtered.map((t,i) => <button key={i} className={row}
+          onClick={() => t.deviceId ? onSelectDevice?.(t.deviceId) : onOpenFinance?.('CONTRACTS')}>
+          <span><b>{t.subiect}</b><br/>{t.eticheta} · {t.detaliu}</span>
+          <span className={'shrink-0 font-semibold ' + (t.zile < 0 ? 'text-red-700' : 'text-amber-700')}>{t.data}</span>
+        </button>)}
+        {tab === 1 && ranked.map(({d, score, reasons}) => <button key={d.id} className={row} onClick={() => onSelectDevice?.(d.id)}>
+          <span><b>{d.name} · {d.inventoryNumber || d.serialNumber}</b><br/>{reasons.join(' · ') || 'Fără factori înregistrați'}</span>
+          <b className="text-blue-700 shrink-0">{score} / 100</b>
+        </button>)}
+        {tab >= 2 && report.map(d => <div key={d.id} className={row}><span>{d.name} · {d.inventoryNumber} {withSerial && d.serialNumber}</span><span>{d.department}</span></div>)}
+        {!(tab === 0 ? filtered : tab === 1 ? ranked : report).length && <p>Niciun rezultat pentru selecția curentă.</p>}
+      </div>
+    </div>}
+    {scanner && <Suspense fallback={<p>Se deschide camera…</p>}><Portal><Scanner onScan={mark} onClose={() => scan(false)}/></Portal></Suspense>}
+  </section>;
+}

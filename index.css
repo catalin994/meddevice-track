@@ -319,3 +319,14 @@
 .dark .hardware-card {
   background-image: radial-gradient(#26314a 0.5px, transparent 0.5px);
 }
+
+@media (min-width: 64rem) {
+  .compact-menu nav { padding-inline: .75rem; }
+  .compact-menu nav button { justify-content: center; padding-inline: 0; }
+  .compact-menu nav button > span,
+  .compact-menu nav button > div:last-child,
+  .compact-menu nav > div,
+  .compact-menu .min-w-0,
+  .compact-menu .compact-sync + div { display: none; }
+  .compact-menu .compact-sync { display: block; }
+}

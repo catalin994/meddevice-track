@@ -1,6 +1,6 @@
 
 import React, { useState, useEffect, useMemo, useCallback, useRef, Suspense, lazy } from 'react';
-import { LayoutDashboard, List, Menu, X, ShieldCheck, ClipboardCheck, Loader2, CheckSquare, Settings as SettingsIcon, CalendarRange, RefreshCw, Cloud, CloudOff, Database, AlertCircle, Zap, QrCode, ScanLine, Wallet, Search, LogOut, User, Plus, Sun, Moon } from 'lucide-react';
+import { PanelLeft, LayoutDashboard, List, Menu, X, ShieldCheck, ClipboardCheck, Loader2, CheckSquare, Settings as SettingsIcon, CalendarRange, RefreshCw, Cloud, CloudOff, Database, AlertCircle, Zap, QrCode, ScanLine, Wallet, Search, LogOut, User, Plus, Sun, Moon } from 'lucide-react';
 
 const importDashboard = () => import('./components/Dashboard');
 const importDeviceList = () => import('./components/DeviceList');
@@ -185,13 +185,14 @@ const App: React.FC = () => {
   /** Contractele, cu casa lor: unul de consumabile nu se leaga de niciun aparat. */
   const [contracte, setContracte] = useState<Contract[]>([]);
   /** Cu ce tab se deschide Financiarul, cand se intra de pe Panou. */
-  const [tabFinanciar, setTabFinanciar] = useState<'REFERATE' | 'CONTRACTS' | undefined>();
+  const [tabFinanciar, setTabFinanciar] = useState<'REFERATE' | 'CONTRACTS' | 'BUDGET' | undefined>();
   /** Randul pe care a scris si altcineva, cat timp se asteapta alegerea. */
   const [conflict, setConflict] = useState<{
     ce: string; nume: string; diferente: Diferenta[]; candLui?: string;
   } | null>(null);
   const alegeConflict = useRef<((care: 'meu' | 'lui') => void) | null>(null);
   const [selectedDeviceId, setSelectedDeviceId] = useState<string | null>(null);
+  const [compact, setCompact] = useState(false);
   const [isSidebarOpen, setSidebarOpen] = useState(false);
   const [isStandalone, setIsStandalone] = useState(false);
   const [lastSyncTime, setLastSyncTime] = useState<string>('--:--');
@@ -202,6 +203,9 @@ const App: React.FC = () => {
   // exists but this phone asks for its PIN first.
   const [authState, setAuthState] = useState<'checking' | 'anon' | 'locked' | 'ready'>('checking');
   const [currentUser, setCurrentUser] = useState<AppUser | null>(null);
+  const inventory = useState(new Set<string>());
+  const [, resetInventory] = inventory;
+  useEffect(() => resetInventory(new Set()), [currentUser?.id]);
   const [lockedUser, setLockedUser] = useState<AppUser | null>(null);
   const [auditLog, setAuditLog] = useState<AuditEntry[]>([]);
   const [theme, setTheme] = useState<Theme>(getInitialTheme);
@@ -1401,7 +1405,7 @@ const App: React.FC = () => {
   return (
     <div className="flex app-shell app-bg overflow-hidden font-sans selection:bg-blue-600 selection:text-white">
       {!isStandalone && (
-        <AppSidebar
+        <AppSidebar compact={compact}
           isSidebarOpen={isSidebarOpen}
           view={view}
           setView={navigate}
@@ -1419,6 +1423,10 @@ const App: React.FC = () => {
         {!isStandalone && (
           <header className="h-16 sm:h-[72px] bg-white border-b border-slate-200 flex items-center justify-between px-3 sm:px-6 lg:px-10 shrink-0 z-50 gap-2">
             <div className="flex items-center gap-2 sm:gap-3 shrink-0 min-w-0">
+               <button aria-expanded={!compact} aria-label={compact ? 'Extinde meniul' : 'Restrânge meniul'}
+                 onClick={() => setCompact(c => !c)} className="hidden lg:block p-2 text-slate-600 hover:bg-blue-50 rounded-lg">
+                 <PanelLeft size={20} />
+               </button>
                <button
                  onClick={() => setSidebarOpen(true)}
                  aria-label="Deschide meniul"
@@ -1545,7 +1553,9 @@ const App: React.FC = () => {
                 </div>
               }>
                 {view === 'DASHBOARD' && (
-                  <Dashboard
+                  <Dashboard inventory={inventory}
+                    role={currentUser?.role}
+                    onNavigate={navigate}
                     devices={devices}
                     tasks={tasks}
                     referate={referate}
@@ -1754,7 +1764,7 @@ const PendingApproval: React.FC<{ user: AppUser; onSignOut: () => void }> = ({ u
 );
 
 const NavItem = React.memo(({ active, onClick, icon, label }: any) => (
-  <button onClick={onClick} className={`flex items-center gap-4 w-full px-4 py-3.5 text-sm font-bold rounded-xl transition-all duration-200 group ${active ? 'bg-slate-900 text-white shadow-xl shadow-slate-900/10' : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100'}`}>
+  <button aria-current={active ? 'page' : undefined} aria-label={label} title={label} onClick={onClick} className={`flex items-center gap-3 w-full px-4 py-3 text-sm font-bold rounded-xl transition-all duration-200 group ${active ? 'bg-blue-600 text-white shadow-md shadow-blue-600/15' : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100'}`}>
     <div className={`transition-transform duration-200 ${active ? 'scale-110' : 'group-hover:scale-110'}`}>{icon}</div>
     <span className="flex-1 text-left tracking-tight">{label}</span>
     {active && <div className="w-1.5 h-1.5 bg-blue-400 rounded-full" />}
@@ -1771,16 +1781,16 @@ const SYNC_LABELS: Record<string, { text: string; dot: string; tone: string }> =
   nesalvat:        { text: 'Nesalvat in cloud',      dot: 'bg-red-500',    tone: 'text-red-600' },
 };
 
-const AppSidebar = React.memo(({ isSidebarOpen, view, setView, setSidebarOpen, syncStatus, lastSyncTime, loadAndSync, syncMessage, isSyncingNow, canFinance }: {
-  isSidebarOpen: boolean; view: string; setView: (v: any) => void;
+const AppSidebar = React.memo(({ compact, isSidebarOpen, view, setView, setSidebarOpen, syncStatus, lastSyncTime, loadAndSync, syncMessage, isSyncingNow, canFinance }: {
+  compact: boolean; isSidebarOpen: boolean; view: string; setView: (v: any) => void;
   setSidebarOpen: (v: boolean) => void; syncStatus: string;
   lastSyncTime: string; loadAndSync: () => void;
   syncMessage: string; isSyncingNow: boolean; canFinance: boolean;
 }) => (
-  <aside className={`fixed lg:static inset-y-0 left-0 z-[100] w-72 bg-white border-r border-slate-200 transform transition-all duration-300 ease-in-out ${isSidebarOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}`}>
+  <aside className={`shrink-0 fixed lg:static inset-y-0 left-0 z-[100] w-72 ${compact ? "lg:w-20 compact-menu" : "lg:w-64"} bg-white border-r border-slate-200 transform transition-all duration-300 ease-in-out ${isSidebarOpen ? 'translate-x-0' : '-translate-x-full invisible lg:visible lg:translate-x-0'}`}>
     <div className="h-full flex flex-col relative">
       <div className="absolute top-0 right-0 w-1 h-full bg-slate-50" />
-      <div className="p-6 lg:p-8 flex items-center gap-4 border-b border-slate-100 bg-white">
+      <div className="p-5 flex items-center gap-3 border-b border-slate-100 bg-white">
         <LogoTile className="p-2.5 rounded-xl shrink-0" />
         <div className="min-w-0">
           <h1 className="text-lg font-black tracking-tight text-slate-900 leading-none">Biomedic</h1>
@@ -1797,18 +1807,22 @@ const AppSidebar = React.memo(({ isSidebarOpen, view, setView, setSidebarOpen, s
           <X className="w-5 h-5" />
         </button>
       </div>
-      <nav className="flex-1 p-6 space-y-1.5 overflow-y-auto no-scrollbar bg-white">
-        <div className="px-3 mb-4"><p className="text-[10px] font-black text-slate-500 uppercase tracking-[0.15em]">Operatiuni</p></div>
-        <NavItem active={view === 'DASHBOARD'} onClick={() => { setView('DASHBOARD'); setSidebarOpen(false); }} icon={<LayoutDashboard className="w-4 h-4" />} label="Panou" />
+      <nav aria-label="Meniu principal" className="flex-1 p-4 space-y-1.5 overflow-y-auto no-scrollbar bg-white">
+        <div className="px-3 mb-4"><p className="text-[10px] font-black text-slate-500 uppercase tracking-[0.15em]">Operațiuni</p></div>
+        <NavItem active={view === 'DASHBOARD'} onClick={() => { setView('DASHBOARD'); setSidebarOpen(false); }} icon={<LayoutDashboard className="w-4 h-4" />} label="Panou de bord" />
         <NavItem active={view === 'INVENTORY'} onClick={() => { setView('INVENTORY'); setSidebarOpen(false); }} icon={<List className="w-4 h-4" />} label="Inventar" />
-        <NavItem active={view === 'TASKS'} onClick={() => { setView('TASKS'); setSidebarOpen(false); }} icon={<CheckSquare className="w-4 h-4" />} label="Tichete Service" />
-        <NavItem active={view === 'PLANNER'} onClick={() => { setView('PLANNER'); setSidebarOpen(false); }} icon={<CalendarRange className="w-4 h-4" />} label="Mentenanta" />
+        <NavItem active={view === 'TASKS'} onClick={() => { setView('TASKS'); setSidebarOpen(false); }} icon={<CheckSquare className="w-4 h-4" />} label="Tichete service" />
+        <NavItem active={view === 'PLANNER'} onClick={() => { setView('PLANNER'); setSidebarOpen(false); }} icon={<CalendarRange className="w-4 h-4" />} label="Mentenanță" />
         <NavItem active={view === 'CONTROL'} onClick={() => { setView('CONTROL'); setSidebarOpen(false); }} icon={<ClipboardCheck className="w-4 h-4" />} label="Control" />
         {canFinance && <NavItem active={view === 'FINANCE'} onClick={() => { setView('FINANCE'); setSidebarOpen(false); }} icon={<Wallet className="w-4 h-4" />} label="Financiar" />}
         <div className="px-3 mt-8 mb-4"><p className="text-[10px] font-black text-slate-500 uppercase tracking-[0.15em]">Sistem</p></div>
         <NavItem active={view === 'SETTINGS'} onClick={() => { setView('SETTINGS'); setSidebarOpen(false); }} icon={<SettingsIcon className="w-4 h-4" />} label="Configurare" />
       </nav>
-      <div className="p-6 border-t border-slate-100 bg-slate-50/50">
+      <button className="compact-sync hidden mx-auto mb-5 p-3 rounded-xl bg-slate-100" onClick={loadAndSync} disabled={isSyncingNow}
+        title={syncMessage || SYNC_LABELS[syncStatus]?.text} aria-label="Sincronizează">
+        <RefreshCw className={isSyncingNow ? 'animate-spin' : SYNC_LABELS[syncStatus]?.tone} size={18}/>
+      </button>
+      <div className="p-4 border-t border-slate-100 bg-slate-50/50">
         <div className="p-4 rounded-2xl bg-white border border-slate-200 shadow-sm space-y-3 relative overflow-hidden">
           <div className="absolute top-0 left-0 w-1 h-full bg-blue-600" />
           {(() => {

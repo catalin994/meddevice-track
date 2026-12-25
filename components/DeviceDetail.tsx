@@ -74,6 +74,7 @@ const dinBuletin = (f: { type: DeviceFile['type']; validUntil?: string }) =>
     : {};
 
 const DeviceDetail: React.FC<DeviceDetailProps> = ({ device, tasks, allDevices = [], onUpdate, onDelete, onBack, onAddTask, isStandalone = false, invoices = [], auditEntries = [], referate = [], foundationDocs = [], onUpsertReferat, onUpsertFoundationDoc, onUpsertInvoice, contracte = [], canDelete = true }) => {
+  const [fileSearch, setFileSearch] = useState('');
   const [activeTab, setActiveTab] = useState<'overview' | 'maintenance' | 'docs' | 'tasks' | 'qr' | 'audit'>('overview');
   const [tagInput, setTagInput] = useState('');
   const [isEditing, setIsEditing] = useState(false);
@@ -1497,6 +1498,9 @@ const DeviceDetail: React.FC<DeviceDetailProps> = ({ device, tasks, allDevices =
                 </div>
              </div>
 
+             <input type="search" aria-label="Caută în arhiva tehnică" placeholder="Caută după numele documentului sau extensie"
+               className="w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-800"
+               value={fileSearch} onChange={e => setFileSearch(e.target.value)} />
              {uploadError && (
                <div className="bg-red-50 border border-red-100 p-4 rounded-2xl flex items-center gap-3 animate-shake">
                  <ShieldAlert className="w-5 h-5 text-red-600" />
@@ -1520,7 +1524,7 @@ const DeviceDetail: React.FC<DeviceDetailProps> = ({ device, tasks, allDevices =
                   <Gramada
                     key={fel.tip}
                     fel={fel}
-                    fisiere={editForm.files || []}
+                    fisiere={(editForm.files || []).filter(f => f.name.toLowerCase().includes(fileSearch.trim().toLowerCase()))}
                     onMuta={mutaFisierul}
                     iconGol={ICOANE_GRAMEZI[fel.tip]}
                     copil={file => (
@@ -1650,9 +1654,23 @@ const DeviceDetail: React.FC<DeviceDetailProps> = ({ device, tasks, allDevices =
                 </button>
              </div>
 
-             <div className="space-y-4 sm:space-y-6">
-                {(device.maintenanceHistory || []).length > 0 ? device.maintenanceHistory.map(record => (
-                  <div key={record.id} className="hardware-card p-4 sm:p-8 rounded-3xl space-y-4 sm:space-y-6 hover:shadow-xl transition-all group">
+             <div className="space-y-4 border-l-2 border-blue-200 pl-4 sm:pl-6">
+                {tasks.length || device.maintenanceHistory?.length ? [
+                  ...(device.maintenanceHistory || []).map(record => ({date: record.date, record})),
+                  ...tasks.map(task => ({date: task.createdAt, task}))
+                ].sort((a,b) => (b.date || '').localeCompare(a.date || '')).map(event => {
+                  if ('task' in event) {
+                    const {task} = event;
+                    return <button key={'task-' + task.id} onClick={() => setActiveTab('tasks')}
+                      className="relative w-full rounded-2xl bg-blue-50 text-blue-900 p-4 text-left text-sm">
+                      <span className="absolute top-6 -left-[23px] sm:-left-[31px] h-3 w-3 rounded-full bg-blue-500" />
+                      <span className="block text-xs mb-1">Tichet deschis · {event.date?.slice(0,10)} · {TASK_STATUS_RO[task.status]}</span>
+                      <b>{task.title}</b>
+                    </button>;
+                  }
+                  const {record} = event;
+                  return <div key={record.id} className="relative hardware-card p-4 sm:p-6 rounded-2xl space-y-4">
+                     <span className="absolute top-6 -left-[23px] sm:-left-[31px] h-3 w-3 rounded-full bg-slate-500" />
                      <div className="flex flex-row justify-between items-start sm:items-center gap-3 sm:gap-4">
                         <div className="flex items-center gap-3 sm:gap-4 min-w-0">
                            <div className="p-2.5 sm:p-3 shrink-0 bg-slate-50 text-slate-600 rounded-xl group-hover:bg-blue-50 group-hover:text-blue-600 transition-colors">
@@ -1660,7 +1678,7 @@ const DeviceDetail: React.FC<DeviceDetailProps> = ({ device, tasks, allDevices =
                            </div>
                            <div className="min-w-0">
                               <h4 className="text-base sm:text-lg font-black text-slate-900 tracking-tight">{MAINTENANCE_TYPE_RO[record.type] || record.type}</h4>
-                              <p className="text-[10px] font-mono font-bold text-slate-500 uppercase tracking-wide">EFECTUAT LA: {record.date} DE {record.technician}</p>
+                              <p className="text-[10px] font-mono font-bold text-slate-500 uppercase tracking-wide">{record.completed ? 'Efectuată' : 'Planificată'} · {record.date} DE {record.technician}</p>
                            </div>
                         </div>
                         <div className="flex items-center gap-2">
@@ -1674,8 +1692,8 @@ const DeviceDetail: React.FC<DeviceDetailProps> = ({ device, tasks, allDevices =
                      <div className="bg-slate-50/50 p-4 sm:p-6 rounded-2xl border border-slate-100">
                         <p className="text-sm text-slate-600 font-medium leading-relaxed italic">"{record.description}"</p>
                      </div>
-                  </div>
-                )) : (
+                  </div>;
+                }) : (
                   <div className="py-12 sm:py-20 text-center bg-slate-50/50 rounded-3xl sm:rounded-[3rem] border-2 border-dashed border-slate-100 flex flex-col items-center">
                      <Wrench className="w-12 h-12 sm:w-16 sm:h-16 text-slate-100 mb-4" />
                      <p className="tech-label">Niciun istoric de service inregistrat</p>
